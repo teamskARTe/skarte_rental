@@ -7,7 +7,7 @@ import { QuoteModal } from './QuoteModal';
 import { ContractModal } from './ContractModal';
 import { EquipForm } from './EquipForm';
 import { RentalCalendar } from '../rentals/RentalCalendar';
-import { calcPrice, calcPriceFor, priceLabel, won, copyText } from '../../lib/format';
+import { calcPrice, calcPriceFor, priceLabel, won, copyText, formatPhone } from '../../lib/format';
 import { youtubeId } from '../content/WorksSection';
 
 export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOrderStatus, rentals, setRentals,
@@ -25,6 +25,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const [gearCat, setGearCat] = useState('all');
   const [gearQuery, setGearQuery] = useState('');
   const [orderQuery, setOrderQuery] = useState('');
+  // 문의 관리 기간 필터 (렌탈 기간이 이 범위와 겹치는 문의만)
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
   const [orderFilter, setOrderFilter] = useState('all');
   // 문의 정렬: 'recent'(최신 문의순) | 'rental'(렌탈일 가까운 순) — 브라우저에 기억
   const [orderSort, setOrderSort] = useState(() => { try { return localStorage.getItem('skeart_order_sort') || 'recent'; } catch (e) { return 'recent'; } });
@@ -303,6 +306,71 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   };
   // 문의의 성함 또는 연락처가 블랙리스트 회원과 일치하면 경고 표시용
   const normPhone = (s) => String(s || '').replace(/\D/g, '');
+  // ── 고객 목록 (회원 고객 + 비회원 고객) ──
+  // 회원: 문의의 회원 이메일 또는 같은 연락처로 문의를 연결합니다.
+  // 비회원: 가입 없이 문의한 고객을 연락처(없으면 이름) 기준으로 묶어 목록에 함께 보여줍니다.
+  const isGuest = (u) => !!u._guest || isManualEntry(u);
+  const ordersOf = (u) => {
+    const ph = normPhone(u.phone || u.blackContact);
+    const em = String(u.email || '').toLowerCase();
+    return orders.filter(o =>
+      (!u._guest && em && String(o.userEmail || '').toLowerCase() === em)
+      || (ph.length >= 8 && normPhone(o.contact) === ph)
+      || (u._guestName && String(o.name || '').trim() === u._guestName && normPhone(o.contact).length < 8));
+  };
+  const guestCustomers = (() => {
+    const known = new Set(allUsers.flatMap(u => [normPhone(u.phone), normPhone(u.blackContact)]).filter(p => p.length >= 8));
+    const memberEmails = new Set(allUsers.filter(u => !isManualEntry(u)).map(u => String(u.email || '').toLowerCase()));
+    const map = new Map();
+    orders.forEach(o => {
+      if (o.userEmail && memberEmails.has(String(o.userEmail).toLowerCase())) return;
+      const ph = normPhone(o.contact);
+      if (ph.length >= 8 && known.has(ph)) return;
+      const name = String(o.name || '').trim();
+      const key = ph.length >= 8 ? 'p' + ph : (name ? 'n' + name : '');
+      if (!key) return;
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, { email: 'guest:' + key, name: name || '(이름 없음)', phone: ph.length >= 8 ? formatPhone(ph) : '',
+          joinedAt: o.date || '', _guest: true, _guestName: ph.length >= 8 ? '' : name });
+      } else {
+        if (name) prev.name = name; // 가장 최근 문의의 이름을 대표로
+        if (o.date && (!prev.joinedAt || o.date < prev.joinedAt)) prev.joinedAt = o.date; // 첫 문의일
+      }
+    });
+    return [...map.values()];
+  })();
+  const customers = [...allUsers, ...guestCustomers];
+  const guestCount = customers.filter(isGuest).length;
+  const stLabelOf = (st) => st==='accepted' ? '수락' : st==='rejected' ? '거절' : st==='completed' ? '완료' : st==='modified' ? '수정' : '대기';
+  // 이전 계약내역 (렌탈일 최근순). 누르면 문의 관리에서 해당 접수번호로 바로 검색합니다.
+  const historyBlock = (u) => {
+    const hs = ordersOf(u).slice().sort((a, b) => String(b.startDate || b.date || '').localeCompare(String(a.startDate || a.date || '')));
+    const done = hs.filter(o => ['accepted', 'completed'].includes(o.status || 'pending'));
+    return (
+      <div>
+        <div className="text-[12px] font-bold text-ink mb-1.5">
+          이전 계약내역 <span className="font-normal text-muted">
+            {hs.length ? `문의 ${hs.length}건 · 수락+완료 ${done.length}건 · 합계 ${won(done.reduce((a, o) => a + orderAmount(o), 0))}` : '(연결된 문의가 없습니다)'}
+          </span>
+        </div>
+        {hs.length > 0 && (
+          <div className="border border-line divide-y divide-line max-h-[260px] overflow-y-auto">
+            {hs.map(o => (
+              <button key={o.id} onClick={() => { setTab('order'); setOrderFilter('all'); setRangeFrom(''); setRangeTo(''); setOrderQuery('#' + (o.refNo || o.id)); }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12px] hover:bg-[#F7F7F7]">
+                <span className="font-mono font-bold shrink-0">#{o.refNo || o.id}</span>
+                <span className="font-mono text-muted shrink-0">{o.startDate ? `${o.startDate}${o.returnDate && o.returnDate !== o.startDate ? ' ~ ' + o.returnDate : ''}` : o.date}</span>
+                <span className="flex-1 min-w-0 truncate">{o.type === 'extra' ? (o.gear || '추가장비') : (o.items || []).map(it => it.name).filter(Boolean).join(', ')}</span>
+                <span className="shrink-0 text-muted">{stLabelOf(o.status || 'pending')}</span>
+                <span className="font-mono shrink-0">{won(orderAmount(o))}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
   const blackMatch = (o) => allUsers.some(u => {
     if (!u.blacklisted) return false;
     const phones = [u.blackContact, u.phone].map(normPhone).filter(p => p.length >= 8);
@@ -679,18 +747,42 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                       className={`text-[12px] px-3 py-2 ${orderSort === v ? 'bg-ink text-bg' : 'hover:bg-[#F4F4F4]'}`}>{label}</button>
                   ))}
                 </div>
-                <input value={orderQuery} onChange={e => setOrderQuery(e.target.value)} placeholder="접수번호·장비명 검색"
+                <input value={orderQuery} onChange={e => setOrderQuery(e.target.value)} placeholder="접수번호·이름·연락처·장비명 검색"
                   className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-transparent flex-1 sm:flex-none sm:w-56"/>
               </div>
             </div>
+            {/* 기간 필터: 렌탈 기간이 이 범위와 겹치는 문의만 (예: 12/2 ~ 12/6) */}
+            <div className="flex flex-wrap items-center gap-2 mb-4 text-[12px]">
+              <span className="font-bold text-ink">렌탈 기간</span>
+              <input type="date" value={rangeFrom} onChange={e => setRangeFrom(e.target.value)}
+                className="text-[13px] border border-line focus:border-ink outline-none px-2 py-1.5 bg-bg font-mono"/>
+              <span className="text-muted">~</span>
+              <input type="date" value={rangeTo} min={rangeFrom || undefined} onChange={e => setRangeTo(e.target.value)}
+                className="text-[13px] border border-line focus:border-ink outline-none px-2 py-1.5 bg-bg font-mono"/>
+              {(rangeFrom || rangeTo) && (
+                <button onClick={() => { setRangeFrom(''); setRangeTo(''); }} className="border border-line hover:border-ink px-3 py-1.5">기간 초기화</button>
+              )}
+              <span className="text-muted">하루만 보려면 두 칸에 같은 날짜를 넣으세요.</span>
+            </div>
             {(() => {
-              const q = orderQuery.toLowerCase().replace('#','');
+              const isRefQuery = orderQuery.trim().startsWith('#');
+              const q = orderQuery.toLowerCase().trim().replace('#','');
+              const qDigits = normPhone(q);
               const list = orders.slice().reverse().filter(o => {
                 const st = o.status || 'pending';
                 if (orderFilter !== 'all' && st !== orderFilter) return false;
+                if (rangeFrom || rangeTo) {
+                  if (!o.startDate) return false;
+                  const s0 = o.startDate, e0 = o.returnDate || o.startDate;
+                  if (rangeTo && s0 > rangeTo) return false;
+                  if (rangeFrom && e0 < rangeFrom) return false;
+                }
                 if (q === '') return true;
                 if (String(o.refNo||'').includes(q)) return true;
-                if (o.id.toLowerCase().includes(q)) return true;
+                if (isRefQuery) return false; // '#번호'로 찾을 땐 접수번호만
+                if (String(o.id).toLowerCase().includes(q)) return true;
+                if ((o.name || '').toLowerCase().includes(q)) return true;
+                if (qDigits.length >= 4 && normPhone(o.contact).includes(qDigits)) return true;
                 if (o.gear && o.gear.toLowerCase().includes(q)) return true;
                 return (o.items||[]).some(it => (it.name||'').toLowerCase().includes(q));
               });
@@ -704,6 +796,15 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                 });
               }
               if (list.length === 0) return <div className="border border-line py-16 text-center text-muted text-[14px]">해당하는 문의가 없습니다.</div>;
+              const filtered = q !== '' || rangeFrom || rangeTo;
+              const listDone = list.filter(o => ['accepted', 'completed'].includes(o.status || 'pending'));
+              const summary = filtered && (
+                <div key="summary" className="border border-ink bg-[#F7F7F7] px-4 py-2.5 text-[13px] flex flex-wrap gap-x-4 gap-y-1">
+                  <span><b>{list.length}건</b> 검색됨</span>
+                  <span>수락+완료 <b>{listDone.length}건</b> · 합계 <b>{won(listDone.reduce((a, o) => a + orderAmount(o), 0))}</b></span>
+                  {(rangeFrom || rangeTo) && <span className="text-muted font-mono">{rangeFrom || '처음'} ~ {rangeTo || '끝'}</span>}
+                </div>
+              );
               const stBadge = (st) => st==='accepted' ? 'bg-ink text-bg'
                 : st==='rejected' ? 'bg-line text-muted line-through'
                 : st==='completed' ? 'bg-green-600 text-white'
@@ -713,6 +814,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                 : st==='completed' ? '완료됨' : st==='modified' ? '수정됨' : '대기 중';
               return (
                 <div className="space-y-3">
+                  {summary}
                   {list.flatMap((o, idx) => {
                     // 렌탈일순: 렌탈일 없는 문의가 시작되는 곳에만 구분 제목
                     let head = null;
@@ -754,7 +856,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                         <div className="text-[13px] space-y-1 mb-3">
                           <div><span className="text-muted">요청 장비:</span> {o.gear}</div>
                           {o.situation && <div><span className="text-muted">상황:</span> {o.situation}</div>}
-                          {o.contact && <div><span className="text-muted">연락처:</span> {o.contact}</div>}
+                          {o.contact && <div><span className="text-muted">연락처:</span> {formatPhone(o.contact)}</div>}
                         </div>
                       ) : editOrderId === o.id && oDraft ? (
                         /* ── 편집 모드: 장비 목록 · 예약 날짜/시간 · 지점 ── */
@@ -806,7 +908,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                             </div>
                             <div>
                               <div className="text-[12px] font-bold text-ink mb-1.5">연락처</div>
-                              <input value={oDraft.contact || ''} onChange={e => patchDraft({ contact: e.target.value })}
+                              <input value={oDraft.contact || ''} onChange={e => patchDraft({ contact: formatPhone(e.target.value) })}
                                 className="w-full text-[13px] border border-line focus:border-ink outline-none px-2 py-1.5 bg-bg"/>
                             </div>
                           </div>
@@ -1045,11 +1147,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
         ) : (
           <div>
             <div className="flex flex-wrap gap-2 justify-between items-center mb-4">
-              <div className="flex gap-1.5">
-                {[['all','전체'],['black','블랙리스트'],['blocked','로그인 차단']].map(([k,label]) => (
+              <div className="flex flex-wrap gap-1.5">
+                {[['all','전체'],['member','회원 고객'],['guest','비회원 고객'],['black','블랙리스트'],['blocked','로그인 차단']].map(([k,label]) => (
                   <button key={k} onClick={() => setUserFilter(k)}
                     className={`text-[12px] px-3 py-1.5 border ${userFilter===k ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink'}`}>
-                    {label}{k==='black' && ` · ${blackCount}`}{k==='blocked' && ` · ${blockedCount}`}
+                    {label}{k==='member' && ` · ${customers.length - guestCount}`}{k==='guest' && ` · ${guestCount}`}{k==='black' && ` · ${blackCount}`}{k==='blocked' && ` · ${blockedCount}`}
                   </button>
                 ))}
               </div>
@@ -1072,7 +1174,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input value={mName} onChange={e => setMName(e.target.value)} placeholder="이름"
                     className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-bg"/>
-                  <input value={mPhone} onChange={e => setMPhone(e.target.value)} placeholder="연락처 (010-0000-0000)"
+                  <input value={mPhone} onChange={e => setMPhone(formatPhone(e.target.value))} placeholder="연락처 (010-0000-0000)"
                     className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-bg font-mono"/>
                   <input value={mReason} onChange={e => setMReason(e.target.value)} placeholder="사유 (예: ○○렌탈 공유 — 미반납)"
                     onKeyDown={e => e.key === 'Enter' && addManualBlack()}
@@ -1086,8 +1188,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
             )}
             {(() => {
               const q = userQuery.toLowerCase().trim();
-              const list = allUsers
-                .filter(u => userFilter === 'black' ? u.blacklisted : userFilter === 'blocked' ? u.loginBlocked : true)
+              const list = customers
+                .filter(u => userFilter === 'black' ? u.blacklisted : userFilter === 'blocked' ? u.loginBlocked
+                  : userFilter === 'member' ? !isGuest(u) : userFilter === 'guest' ? isGuest(u) : true)
                 .filter(u => q === ''
                   || (u.name||'').toLowerCase().includes(q)
                   || (u.email||'').toLowerCase().includes(q)
@@ -1108,32 +1211,51 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                         <span className="font-mono text-[11px] text-muted w-6 md:w-8 shrink-0">{String(i+1).padStart(2,'0')}</span>
                         <span className="flex-1 min-w-0">
                           <span className="flex items-center gap-2 min-w-0">
-                            <span className="text-[14px] truncate">{u.name}</span>
+                            <span className="text-[14px] truncate">{u.name || '(이름 없음)'}</span>
+                            <span className={`text-[12px] shrink-0 ${isGuest(u) ? 'text-amber-600' : 'text-muted'}`}>
+                              ({isAdminUser(u) ? '관리자' : isGuest(u) ? '비회원 고객' : '회원 고객'})
+                            </span>
                             {u.blacklisted && <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-red-600 text-white shrink-0">블랙리스트</span>}
                             {u.loginBlocked && <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-orange-500 text-white shrink-0">로그인 차단</span>}
                             {(u.memo||'').trim() !== '' && <span className="text-[10px] font-mono px-1.5 py-0.5 border border-line text-muted shrink-0">메모</span>}
                           </span>
                           <span className="block truncate text-[13px] mt-0.5">
                             {u.phone
-                              ? <span className="font-mono text-ink/80">{u.phone}</span>
+                              ? <span className="font-mono text-ink/80">{formatPhone(u.phone)}</span>
                               : <span className="text-muted/60">전화번호 등록 필요</span>}
                           </span>
-                          <span className="text-[13px] text-muted block truncate">{manual ? '비회원 (직접 등록)' : u.email}</span>
+                          <span className="text-[13px] text-muted block truncate">{u._guest ? `문의 ${ordersOf(u).length}건 · 가입 없이 문의한 고객` : manual ? '비회원 (직접 등록)' : u.email}</span>
                         </span>
                         <span className={`text-[11px] px-2 py-1 shrink-0 border ${isAdminUser(u) ? 'border-ink text-ink' : 'border-line text-muted'}`}>
-                          {manual ? '비회원' : roleLabel(u)}
+                          {isGuest(u) ? '비회원' : roleLabel(u)}
                         </span>
                         <span className="font-mono text-[12px] text-muted shrink-0 hidden sm:block">{u.joinedAt}</span>
                         <Ico.plus className={`w-3.5 h-3.5 text-muted shrink-0 transition-transform ${open ? 'rotate-45' : ''}`}/>
                       </button>
 
-                      {open && (
+                      {open && u._guest && (
                         <div className="px-4 md:px-6 pb-5 pt-1 space-y-4 fade-in">
+                          {historyBlock(u)}
+                          <div className="flex justify-end">
+                            <button onClick={() => {
+                                if (!confirm(`${u.name}님을 블랙리스트에 등록할까요?`)) return;
+                                onUpdateUser && onUpdateUser(`manual_${Date.now()}@blacklist.local`, {
+                                  name: u.name, phone: u.phone, blacklisted: true, blackReason: '', blackContact: u.phone,
+                                  blackAt: new Date().toISOString().slice(0, 10),
+                                });
+                              }}
+                              className="text-[12px] bg-red-600 text-white px-4 py-1.5 hover-lift">블랙리스트 등록</button>
+                          </div>
+                        </div>
+                      )}
+                      {open && !u._guest && (
+                        <div className="px-4 md:px-6 pb-5 pt-1 space-y-4 fade-in">
+                          {historyBlock(u)}
                           {/* 전화번호 */}
                           <div>
                             <div className="text-[12px] font-bold text-ink mb-1.5">전화번호 <span className="font-normal text-muted">(가입·문의 시 자동 등록 — 직접 수정 가능)</span></div>
                             <div className="flex gap-2">
-                              <input value={uPhone} onChange={e => setUPhone(e.target.value)} placeholder="010-0000-0000"
+                              <input value={uPhone} onChange={e => setUPhone(formatPhone(e.target.value))} placeholder="010-0000-0000"
                                 className="flex-1 min-w-0 text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-bg font-mono"/>
                               <button onClick={() => saveUserPhone(u)} disabled={uPhone.trim() === (u.phone||'').trim()}
                                 className="text-[12px] bg-ink text-bg px-4 py-1.5 hover-lift disabled:opacity-40 disabled:cursor-not-allowed shrink-0">저장</button>
@@ -1173,7 +1295,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <input value={uReason} onChange={e => setUReason(e.target.value)} placeholder="사유 (예: 장비 미반납 · 사기)"
                                     className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-bg"/>
-                                  <input value={uContact} onChange={e => setUContact(e.target.value)} placeholder="연락처 (선택 — 문의 경고 매칭용)"
+                                  <input value={uContact} onChange={e => setUContact(formatPhone(e.target.value))} placeholder="연락처 (선택 — 문의 경고 매칭용)"
                                     className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-bg font-mono"/>
                                 </div>
                                 <div className="flex justify-end mt-2">

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Ico } from '../../components/Ico';
+import { formatPhone } from '../../lib/format';
 
 export function AuthModal({ onClose, onLogin, onSignup }) {
   const [mode, setMode] = useState('login');
@@ -49,7 +50,7 @@ export function AuthModal({ onClose, onLogin, onSignup }) {
                 </div>
                 <div>
                   <label className="text-[12px] text-muted">연락처</label>
-                  <input type="tel" value={form.phone} onChange={e => setForm({...form, phone:e.target.value})}
+                  <input type="tel" value={form.phone} onChange={e => setForm({...form, phone:formatPhone(e.target.value)})}
                     className="w-full border border-line focus:border-ink outline-none px-3 py-3 text-[14px] mt-1 bg-transparent font-mono" placeholder="010-0000-0000"/>
                 </div>
               </>

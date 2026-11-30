@@ -1,5 +1,24 @@
 export const won = (n) => '₩' + n.toLocaleString('ko-KR');
 
+// 전화번호 자동 하이픈 (입력 중·표시 모두 사용).
+// 숫자만 입력해도 010-0000-0000 / 02-000-0000 형태로 맞춥니다.
+// 글자가 섞였거나 +로 시작하는 값(해외번호·메모 등)은 손대지 않고 그대로 둡니다.
+export const formatPhone = (v) => {
+  const s = String(v ?? '');
+  if (/[^\d\s\-().]/.test(s)) return s;
+  const d = s.replace(/\D/g, '').slice(0, 11);
+  if (d.startsWith('02')) {
+    if (d.length <= 2) return d;
+    if (d.length <= 5) return `${d.slice(0, 2)}-${d.slice(2)}`;
+    if (d.length <= 9) return `${d.slice(0, 2)}-${d.slice(2, 5)}-${d.slice(5)}`;
+    return `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 10)}`;
+  }
+  if (d.length <= 3) return d;
+  if (d.length <= 7) return `${d.slice(0, 3)}-${d.slice(3)}`;
+  if (d.length <= 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+  return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+};
+
 export const priceLabel = (n) => n > 0 ? won(n) : '문의 필요';
 
 // ─── 저장 헬퍼 (Supabase 클라우드 + localStorage 폴백) ───

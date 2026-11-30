@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Ico } from '../components/Ico';
-import { won } from '../lib/format';
+import { won, formatPhone } from '../lib/format';
 
 // 연락처 정규화 (숫자만)
 const normPhone = (s) => String(s || '').replace(/[^0-9]/g, '');
@@ -36,7 +36,7 @@ export function LookupPage({ setPage, orders }) {
       </p>
 
       <div className="flex gap-2 mb-8">
-        <input value={contact} onChange={e => setContact(e.target.value)}
+        <input value={contact} onChange={e => setContact(formatPhone(e.target.value))}
           onKeyDown={e => e.key === 'Enter' && search()}
           placeholder="연락처 입력 (예: 010-0000-0000)"
           className="flex-1 border border-line focus:border-ink outline-none px-4 py-3 text-[14px] bg-transparent"/>

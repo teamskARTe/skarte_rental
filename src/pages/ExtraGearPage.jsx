@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Ico } from '../components/Ico';
+import { formatPhone } from '../lib/format';
 
 export function ExtraGearPage({ setPage, onRecordOrder, ready = true }) {
   const [gear, setGear] = useState('');
@@ -101,7 +102,7 @@ export function ExtraGearPage({ setPage, onRecordOrder, ready = true }) {
           </div>
           <div>
             <label className="text-[14px] font-bold text-ink block mb-2">연락처 <span className="text-red-500">*</span></label>
-            <input value={contact} onChange={e => setContact(e.target.value)}
+            <input value={contact} onChange={e => setContact(formatPhone(e.target.value))}
               placeholder="010-0000-0000"
               className="w-full border border-line focus:border-ink outline-none px-3 py-3 text-[14px] bg-transparent"/>
           </div>

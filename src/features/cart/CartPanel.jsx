@@ -2,7 +2,7 @@ import { useState, useEffect, useContext } from 'react';
 import { Ico } from '../../components/Ico';
 import { EquipCtx, SiteCtx, CategoriesCtx } from '../../context';
 import { EQUIPMENT, ACTIVE_BRANCHES, branchName } from '../../data/defaults';
-import { copyText, won, KAKAO_URL } from '../../lib/format';
+import { copyText, won, KAKAO_URL, formatPhone } from '../../lib/format';
 
 export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecordOrder, user, onAuthOpen, ready = true, prefill = null }) {
   const CATEGORIES = useContext(CategoriesCtx);
@@ -514,7 +514,7 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
                   </div>
                   <div>
                     <label className="text-[13px] font-bold text-ink block mb-2">연락처</label>
-                    <input value={orderContact} onChange={e => setOrderContact(e.target.value)} placeholder="010-0000-0000"
+                    <input value={orderContact} onChange={e => setOrderContact(formatPhone(e.target.value))} placeholder="010-0000-0000"
                       className="w-full border border-line focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg"/>
                   </div>
                 </div>
