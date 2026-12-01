@@ -144,6 +144,7 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
 
   // 카카오톡 메시지 복사 상태: null | 'copied' | 'failed'
   const [copyState, setCopyState] = useState(null);
+  const [submitError, setSubmitError] = useState(''); // 접수·수정 실패 사유 (copyState === 'error')
   const [lastMsg, setLastMsg] = useState('');
 
   // 카카오톡에 붙여넣을 문의 내용을 만듭니다 (부수효과 없음).
@@ -196,6 +197,12 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
           startTime, returnDate, returnTime, pickupBranch, returnBranch,
           mode: orderMode, editRefNo: orderMode === 'edit' ? editRefNo.trim() : '',
         });
+        // 접수·수정 실패 (예: 기존 예약 수정에서 접수번호와 연락처가 맞지 않음) → 안내하고 멈춥니다
+        if (saved && saved.error) {
+          setSubmitError(saved.error);
+          setCopyState('error');
+          return;
+        }
         if (saved && saved.refNo) refNo = saved.refNo;
       }
       // 3) 메시지 만들어 클립보드에 복사
@@ -544,7 +551,7 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
                       <input value={editRefNo} onChange={e => setEditRefNo(e.target.value.replace(/[^0-9]/g,''))}
                         placeholder="기존 접수번호 (예: 1015)" inputMode="numeric"
                         className="w-full border border-line focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg font-mono"/>
-                      <p className="text-[12px] text-muted mt-1">이전에 받으신 접수번호를 입력하면 그 예약이 이 내용으로 수정됩니다.</p>
+                      <p className="text-[12px] text-muted mt-1">이전에 받으신 접수번호를 입력하면 그 예약이 이 내용으로 수정됩니다. 연락처는 처음 접수하실 때와 같게 입력해 주세요.</p>
                     </div>
                   )}
                 </div>
@@ -568,6 +575,12 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
               <div className="mb-3 border border-ink bg-[#FFF7E6] px-4 py-3 fade-in">
                 <div className="text-[13px] font-bold text-ink">기존 접수번호를 입력해 주세요.</div>
                 <div className="text-[12px] text-muted mt-0.5">"기존 예약 수정"을 선택하셨어요. 이전 접수번호를 적거나, "새 예약"으로 바꿔 주세요.</div>
+              </div>
+            )}
+            {copyState === 'error' && (
+              <div className="mb-3 border border-red-500 bg-[#FFF1F1] px-4 py-3 fade-in">
+                <div className="text-[13px] font-bold text-red-600">{submitError || '접수하지 못했습니다.'}</div>
+                <div className="text-[12px] text-muted mt-0.5">내용을 확인한 뒤 다시 시도하시거나, 카카오톡 채널로 문의해 주세요.</div>
               </div>
             )}
             {copyState === 'copied' && (

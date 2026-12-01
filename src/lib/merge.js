@@ -63,3 +63,23 @@ export function mergeListById(base, local, server) {
 
   return out;
 }
+
+// 한 건 = 한 행 테이블 저장용: 마지막으로 서버에 저장된 스냅샷(id → JSON)과 현재 목록을 비교합니다.
+//   ups  = 새로 생겼거나 내용이 바뀐 항목 (upsert)
+//   dels = 스냅샷엔 있었는데 목록에서 빠진 id (delete)
+//   next = 저장이 끝난 뒤의 새 스냅샷
+// id 가 없는 항목은 저장하지 않습니다. 같은 id 가 두 번 나오면 뒤의 것을 씁니다.
+export function diffRows(snap, list) {
+  const next = new Map();
+  const byId = new Map();
+  for (const x of list || []) {
+    if (!x || x.id == null || x.id === '') continue;
+    const id = String(x.id);
+    next.set(id, JSON.stringify(x));
+    byId.set(id, x);
+  }
+  const ups = [];
+  for (const [id, j] of next) if (snap.get(id) !== j) ups.push(byId.get(id));
+  const dels = [...snap.keys()].filter(id => !next.has(id));
+  return { next, ups, dels };
+}

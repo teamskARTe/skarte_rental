@@ -134,7 +134,7 @@ export const DEFAULT_DISCOUNTS = [
   { id:'dc_local10',   label:'인천 지역 10% 할인',      type:'percent', value:10, min:60000, active:true },
 ];
 
-// 관리자 권한 판별용 이메일. 실제 비밀번호는 Supabase(site_data의 skeart_users)에서 관리됩니다.
+// 관리자 화면 표시용 이메일. 실제 권한은 서버(Supabase admins 테이블 + is_admin())가 판단합니다.
 export const ADMIN_EMAIL = 'team.skarte@gmail.com';
 
 // 회원 등급. 저장된 계정에 role이 없으면 ADMIN_EMAIL 일치 여부로 판별(기존 데이터 호환)

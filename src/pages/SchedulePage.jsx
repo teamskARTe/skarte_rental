@@ -3,7 +3,8 @@ import { sb, store } from '../lib/supabase';
 import { RentalCalendar } from '../features/rentals/RentalCalendar';
 
 // 로그인 없이 열리는 읽기 전용 대여 일정 페이지.
-// URL의 ?key= 값이 저장된 비밀 키와 일치할 때만 보여줍니다. (노션 등 임베드용)
+// URL의 ?key= 값이 비밀 키와 일치할 때만 보여줍니다. (노션 등 임베드용)
+// 키 비교는 서버 함수(get_schedule)가 합니다 — 키와 예약 내역은 브라우저로 미리 내려오지 않습니다.
 export function SchedulePage() {
   const [status, setStatus] = useState('loading'); // loading | ok | denied | empty | error
   const [msg, setMsg] = useState('');
@@ -14,15 +15,14 @@ export function SchedulePage() {
     if (!sb) { setStatus('error'); setMsg('서버가 설정되지 않았습니다.'); return; }
     const urlKey = new URLSearchParams(window.location.search).get('key') || '';
     (async () => {
-      const stored = await store.cloudReadKey('skeart_schedule_key');
-      const validKey = typeof stored === 'string' ? stored : '';
-      if (!validKey) { setStatus('empty'); return; }
-      if (!urlKey || urlKey !== validKey) { setStatus('denied'); return; }
-      const [rs, eq] = await Promise.all([
-        store.cloudReadKey('skeart_rentals_v2'),
+      const [{ data, error }, eq] = await Promise.all([
+        sb.rpc('get_schedule', { p_key: urlKey }),
         store.cloudReadKey('skeart_equipment_v2'),
       ]);
-      setRentals(Array.isArray(rs) ? rs : []);
+      if (error) throw error;
+      if (!data || data.status === 'empty') { setStatus('empty'); return; }
+      if (data.status !== 'ok') { setStatus('denied'); return; }
+      setRentals(Array.isArray(data.rentals) ? data.rentals : []);
       setEquipment(Array.isArray(eq) ? eq : []);
       setStatus('ok');
     })().catch(e => { setStatus('error'); setMsg(e.message || '불러오지 못했습니다.'); });

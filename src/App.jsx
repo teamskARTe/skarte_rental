@@ -12,10 +12,10 @@ import { CartPanel } from './features/cart/CartPanel';
 import { NoticePopup } from './features/content/NoticePopup';
 import { DetailModal } from './features/equipment/DetailModal';
 import { GearPage } from './features/equipment/GearPage';
-import { sb, store, CLOUD_KEYS, onWriteError, getLastLoadError } from './lib/supabase';
+import { sb, store, CLOUD_KEYS, onWriteError, getLastLoadError, rowsApi, clearPrivateLocal } from './lib/supabase';
 import { hashPassword, verifyPassword } from './lib/auth';
 import { copyText } from './lib/format';
-import { mergeListById } from './lib/merge';
+import { mergeListById, diffRows } from './lib/merge';
 import { GuidePage } from './pages/GuidePage';
 import { HomePage } from './pages/HomePage';
 import { ExtraGearPage } from './pages/ExtraGearPage';
@@ -43,9 +43,11 @@ export function App() {
   const [user, setUser] = useState(() => store.read('skeart_session', null));
   const [authOpen, setAuthOpen] = useState(false);
   const [wishlist, setWishlist] = useState(() => store.read('skeart_wishlist', []));
-  const [orders, setOrders] = useState(() => store.read('skeart_orders', []));
+  // 문의·예약은 클라우드 연결 시 전용 테이블에서 권한에 맞게 불러옵니다 (아래 "문의·예약 불러오기").
+  // 관리자 = 전체, 로그인 회원 = 본인 문의 + 재고 현황, 손님 = 재고 현황만.
+  const [orders, setOrders] = useState(() => sb ? [] : store.read('skeart_orders', []));
   const [equipment, setEquipment] = useState(() => store.read('skeart_equipment_v2', DEFAULT_EQUIPMENT));
-  const [rentals, setRentals] = useState(() => store.read('skeart_rentals_v2', seedRentals()));
+  const [rentals, setRentals] = useState(() => sb ? [] : store.read('skeart_rentals_v2', seedRentals()));
 
   // 사이트 편집 콘텐츠 (어드민 관리)
   const [homeBanner, setHomeBanner] = useState(() => store.read('skeart_homebanner_v2', DEFAULT_HOME_BANNER));
@@ -57,9 +59,12 @@ export function App() {
   const [discounts, setDiscounts] = useState(() => store.read('skeart_discounts', DEFAULT_DISCOUNTS));
   const [works, setWorks] = useState(() => store.read('skeart_works', DEFAULT_WORKS));
   const [categories, setCategories] = useState(() => store.read('skeart_categories', CATEGORIES));
-  const [users, setUsers] = useState(() => store.read('skeart_users', []));
-  // 공유 캘린더 비밀 키 (/schedule?key=... 임베드용)
-  const [shareKey, setShareKey] = useState(() => store.read('skeart_schedule_key', ''));
+  // 옛 회원 목록 (관리자 회원 관리 표시용 — 비밀번호 해시는 내려오지 않음)
+  const [users, setUsers] = useState(() => sb ? [] : store.read('skeart_users', []));
+  // 공유 캘린더 비밀 키 (/schedule?key=... 임베드용). 클라우드 연결 시 관리자만 읽을 수 있습니다.
+  const [shareKey, setShareKey] = useState(() => sb ? '' : store.read('skeart_schedule_key', ''));
+  // 예전 버전이 이 브라우저에 남겨 둔 문의·예약·회원 데이터 정리
+  useEffect(() => { if (sb) clearPrivateLocal(); }, []);
 
   // 클라우드에서 마지막으로 읽은 값(키별 JSON). 값이 그대로면 다시 쓰지 않습니다.
   // 이게 없으면 페이지가 열릴 때마다 13개 키를 전부 되써서, 방문자 모두가 DB에 쓰게 됩니다.
@@ -75,8 +80,6 @@ export function App() {
   // 두 사람이 각자 장비를 추가·수정해도 서로의 변경이 보존되어, 매번 새로고침할 필요가 없습니다.
   const LIST_SETTERS = {
     skeart_equipment_v2: setEquipment,
-    skeart_rentals_v2: setRentals,
-    skeart_orders: setOrders,
     skeart_sets: setSets,
     skeart_brands: setBrands,
     skeart_discounts: setDiscounts,
@@ -130,8 +133,6 @@ export function App() {
         return;
       }
       if (map.skeart_equipment_v2    !== undefined) setEquipment(map.skeart_equipment_v2);
-      if (map.skeart_rentals_v2      !== undefined) setRentals(map.skeart_rentals_v2);
-      if (map.skeart_orders          !== undefined) setOrders(map.skeart_orders);
       if (map.skeart_homebanner_v2   !== undefined) setHomeBanner(map.skeart_homebanner_v2);
       if (map.skeart_eventbanners_v2 !== undefined) setEventBanners(map.skeart_eventbanners_v2);
       if (map.skeart_sets            !== undefined) setSets(map.skeart_sets);
@@ -141,8 +142,6 @@ export function App() {
       if (map.skeart_discounts       !== undefined) setDiscounts(map.skeart_discounts);
       if (map.skeart_works           !== undefined) setWorks(map.skeart_works);
       if (map.skeart_categories      !== undefined) setCategories(map.skeart_categories);
-      if (map.skeart_users           !== undefined) setUsers(map.skeart_users);
-      if (typeof map.skeart_schedule_key === 'string') setShareKey(map.skeart_schedule_key);
 
       // 방금 읽은 값을 스냅샷에 기록 → 로드 직후의 불필요한 되쓰기를 막습니다.
       CLOUD_KEYS.forEach(k => { if (map[k] !== undefined) cloudSnap.current[k] = JSON.stringify(map[k]); });
@@ -190,17 +189,127 @@ export function App() {
     return () => { on = false; sub?.subscription?.unsubscribe(); document.removeEventListener('visibilitychange', onVis); };
   }, [isAdmin]);
 
+  // ── 문의·예약 불러오기 (전용 테이블, 한 건 = 한 행) ──
+  // privFor: 지금 화면의 문의·예약이 누구 권한으로 불러온 것인지 ('admin' | 'member' | 'guest' | 'local')
+  //   관리자 화면은 'admin'으로 불러온 뒤에만 엽니다. (손님용 재고 데이터로 관리자 화면이 열리는 것 방지)
+  const [privFor, setPrivFor] = useState(sb ? null : 'local');
+  const [privFailed, setPrivFailed] = useState(null);
+  const [privTick, setPrivTick] = useState(0);   // 다시 불러오기 신호
+  const reloadPrivate = () => setPrivTick(t => t + 1);
+  // 관리자: 서버에 저장된 행 스냅샷 (id → JSON). 바뀐 행만 저장하는 기준. null 이면 저장하지 않음.
+  const rowSnap = useRef({ orders: null, rentals: null });
+  const inflight = useRef(0);                    // 저장 중인 요청 수 (저장 중엔 새로고침을 미룸)
+  const writeSeq = useRef(0);                    // 저장할 때마다 +1 (불러오는 사이에 저장이 있었는지 확인용)
+  const snapOf = (list) => new Map(list.map(x => [String(x.id), JSON.stringify(x)]));
+  // 접수 시각 순 (마이페이지·관리자 "최신 문의순"이 배열 순서를 씁니다)
+  const byCreated = (a, b) => String(a.createdAt || a.date || '').localeCompare(String(b.createdAt || b.date || '')) || ((a.refNo || 0) - (b.refNo || 0));
+  const byStart = (a, b) => String(a.start || '').localeCompare(String(b.start || '')) || String(a.id).localeCompare(String(b.id));
+  // 손님 화면 재고 현황 (예약자 이름 없음) → 캘린더·재고 계산이 쓰는 모양으로
+  const fromAvail = (a) => ({
+    id: a.id, gearId: a.gear_id, qty: a.qty || 1, start: a.start_date || '', end: a.end_date || '',
+    days: a.days || 1, startTime: a.start_time || '', endTime: a.end_time || '',
+  });
+
+  useEffect(() => {
+    if (!sb || !loaded) return;
+    if (inflight.current > 0) { const t = setTimeout(reloadPrivate, 1500); return () => clearTimeout(t); }
+    let on = true;
+    (async () => {
+      try {
+        await sb.auth.getSession(); // 새로고침 직후 세션 복원 대기
+        if (isAdmin) {
+          const seq = writeSeq.current;
+          const [os, rs] = await Promise.all([rowsApi.list('orders'), rowsApi.list('rentals')]);
+          if (!on) return;
+          // 불러오는 사이에 관리자가 수정·저장했다면 이 결과는 낡았으니 버리고 다시 불러옵니다.
+          if (seq !== writeSeq.current || inflight.current > 0) { setTimeout(reloadPrivate, 1500); return; }
+          const o = os.map(r => r.data).sort(byCreated);
+          const rl = rs.map(r => r.data).sort(byStart);
+          rowSnap.current = { orders: snapOf(o), rentals: snapOf(rl) };   // 상태보다 먼저 → 불러온 직후 되쓰기 없음
+          setOrders(o); setRentals(rl);
+          setPrivFor('admin');
+          setPrivFailed(null);
+          // 옛 회원 목록 (이메일·이름만 — 해시 열은 서버가 내주지 않음)
+          const { data: lu } = await sb.from('legacy_users').select('email,name,role,joined_at');
+          if (on && lu) setUsers(lu.map(u => ({ email: u.email, name: u.name, role: u.role, joinedAt: u.joined_at })));
+          // 일정 공유 키 (없으면 서버 로그인이 살아 있을 때만 새로 발급)
+          const { data: sk, error: skErr } = await sb.from('app_secrets').select('value').eq('name', 'schedule_key').maybeSingle();
+          if (!on || skErr) return;
+          if (sk && sk.value) setShareKey(sk.value);
+          else {
+            const { data: ss } = await sb.auth.getSession();
+            if (String(ss?.session?.user?.email || '').toLowerCase() === ADMIN_EMAIL) saveShareKey(genShareKey());
+          }
+        } else {
+          rowSnap.current = { orders: null, rentals: null };
+          const av = await rowsApi.list('rental_availability', 'id,gear_id,qty,start_date,end_date,days,start_time,end_time');
+          // 로그인 회원은 본인 문의만 내려옵니다 (서버 정책). 서버 로그인이 없으면 빈 목록.
+          const os = user ? await rowsApi.list('orders').catch(() => []) : [];
+          if (!on) return;
+          setRentals(av.map(fromAvail).sort(byStart));
+          setOrders(os.map(r => r.data).sort(byCreated));
+          setUsers([]); setShareKey('');
+          setPrivFor(user ? 'member' : 'guest');
+        }
+        if (on) setPrivFailed(null);
+      } catch (e) {
+        if (!on) return;
+        // 이미 관리자 화면을 쓰는 중에 새로고침만 실패한 경우(일시적 네트워크 등)엔 화면을 막지 않습니다.
+        if (isAdmin && rowSnap.current.orders) { console.warn('[SKARTE] 문의·예약 새로고침 실패:', e.message); return; }
+        setPrivFailed({ message: e.message || '문의·예약을 불러오지 못했습니다.', code: e.code || 'LOAD' });
+      }
+    })();
+    return () => { on = false; };
+  }, [loaded, isAdmin, user?.email, privTick]);
+
+  // 관리자 화면: 다른 곳에서 들어온 새 문의가 보이도록 화면 복귀 시·1분마다 다시 불러옵니다.
+  useEffect(() => {
+    if (!sb || !isAdmin) return;
+    const refresh = () => { if (document.visibilityState === 'visible') reloadPrivate(); };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    const t = setInterval(refresh, 60000);
+    return () => { document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); clearInterval(t); };
+  }, [isAdmin]);
+
+  // 관리자: 목록이 바뀌면 바뀐 행만 저장(추가·수정은 upsert, 빠진 행은 delete)
+  const syncRows = (table, list) => {
+    const snap = rowSnap.current[table];
+    if (!sb || !snap) return Promise.resolve(true);
+    const { next, ups, dels } = diffRows(snap, list);
+    if (!ups.length && !dels.length) return Promise.resolve(true);
+    rowSnap.current[table] = next;
+    inflight.current++;
+    writeSeq.current++;
+    return Promise.all([rowsApi.upsert(table, ups), rowsApi.remove(table, dels)]).then(([okU, okD]) => {
+      // 실패한 변경은 스냅샷을 되돌려, 재로그인 후 다시 저장되게 합니다.
+      const cur = rowSnap.current[table];
+      if (cur) {
+        if (!okU) ups.forEach(x => { const id = String(x.id); if (snap.has(id)) cur.set(id, snap.get(id)); else cur.delete(id); });
+        if (!okD) dels.forEach(id => cur.set(id, snap.get(id)));
+      }
+      return okU && okD;
+    }).finally(() => { inflight.current--; });
+  };
+  useEffect(() => { syncRows('orders', orders); }, [orders]);
+  useEffect(() => { syncRows('rentals', rentals); }, [rentals]);
+
   // 재로그인 후, 권한 오류로 저장되지 못한 변경을 다시 저장합니다.
   const latestCloud = useRef({});
   latestCloud.current = {
-    skeart_orders: orders, skeart_equipment_v2: equipment, skeart_rentals_v2: rentals,
+    skeart_equipment_v2: equipment,
     skeart_homebanner_v2: homeBanner, skeart_eventbanners_v2: eventBanners, skeart_sets: sets,
     skeart_bestids: bestIds, skeart_notices: notices, skeart_brands: brands,
-    skeart_discounts: discounts, skeart_works: works, skeart_categories: categories, skeart_users: users,
+    skeart_discounts: discounts, skeart_works: works, skeart_categories: categories,
   };
+  const latestRows = useRef({});
+  latestRows.current = { orders, rentals };
   const resaveAll = () => {
     if (!loaded) return;
     Object.entries(latestCloud.current).forEach(([k, v]) => saveCloud(k, v));
+    // 문의·예약 미저장분을 먼저 보내고, 끝나면 서버 최신값으로 다시 불러옵니다.
+    Promise.all([syncRows('orders', latestRows.current.orders), syncRows('rentals', latestRows.current.rentals)])
+      .finally(reloadPrivate);
   };
 
   // 공유 캘린더 비밀 키: 관리자가 처음 들어오면 없을 때 자동 생성
@@ -212,10 +321,17 @@ export function App() {
       return (Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/[^a-z0-9]/g, '');
     }
   };
+  // 클라우드: 관리자 전용 app_secrets 에 저장 / 로컬 모드: 이 브라우저에 저장
+  const saveShareKey = async (k) => {
+    if (!sb) { setShareKey(k); return; }
+    const { error } = await sb.from('app_secrets').upsert({ name: 'schedule_key', value: k, updated_at: new Date().toISOString() });
+    if (error) { showToast(`⚠ 공유 키 저장 실패: ${error.message}`); return; }
+    setShareKey(k);
+  };
   useEffect(() => {
-    if (loaded && isAdmin && !shareKey) setShareKey(genShareKey());
+    if (!sb && loaded && isAdmin && !shareKey) setShareKey(genShareKey());
   }, [loaded, isAdmin, shareKey]);
-  const regenerateShareKey = () => setShareKey(genShareKey());
+  const regenerateShareKey = () => saveShareKey(genShareKey());
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [page]);
   // 장비 목록에 없는(옛 더미 등) 장바구니 항목 자동 정리
@@ -230,7 +346,8 @@ export function App() {
   //     (접수번호가 중복이면 어느 문의인지 알 수 없어 그대로 둡니다)
   //  2) 반납일(end)이 없으면 문의의 반납일 또는 24시간 기준(시작일+일수)으로 채움
   useEffect(() => {
-    if (!loaded) return;
+    // 클라우드 연결 시엔 관리자가 전체 데이터를 불러온 뒤에만 (손님 화면의 재고 데이터는 보정 대상 아님)
+    if (!loaded || (sb && privFor !== 'admin')) return;
     setRentals(prev => {
       let changed = false;
       const next = prev.map(r => {
@@ -255,13 +372,15 @@ export function App() {
       });
       return changed ? next : prev;
     });
-  }, [loaded]);
+  }, [loaded, privFor]);
   useEffect(() => { store.write('skeart_cart', cart); }, [cart]);
   useEffect(() => { store.write('skeart_wishlist', wishlist); }, [wishlist]);
-  useEffect(() => { if (loaded) saveCloud('skeart_orders', orders); }, [orders, loaded]);
+  // 문의·예약·회원·공유 키: 클라우드 연결 시엔 위의 전용 테이블 저장(syncRows 등)을 쓰고,
+  // 로컬 모드(서버 미설정)에서만 이 브라우저에 저장합니다.
+  useEffect(() => { if (loaded && !sb) store.write('skeart_orders', orders); }, [orders, loaded]);
   useEffect(() => { store.write('skeart_session', user); }, [user]);
   useEffect(() => { if (loaded) saveCloud('skeart_equipment_v2', equipment); }, [equipment, loaded]);
-  useEffect(() => { if (loaded) saveCloud('skeart_rentals_v2', rentals); }, [rentals, loaded]);
+  useEffect(() => { if (loaded && !sb) store.write('skeart_rentals_v2', rentals); }, [rentals, loaded]);
   useEffect(() => { if (loaded) saveCloud('skeart_homebanner_v2', homeBanner); }, [homeBanner, loaded]);
   useEffect(() => { if (loaded) saveCloud('skeart_eventbanners_v2', eventBanners); }, [eventBanners, loaded]);
   useEffect(() => { if (loaded) saveCloud('skeart_sets', sets); }, [sets, loaded]);
@@ -271,8 +390,8 @@ export function App() {
   useEffect(() => { if (loaded) saveCloud('skeart_discounts', discounts); }, [discounts, loaded]);
   useEffect(() => { if (loaded) saveCloud('skeart_works', works); }, [works, loaded]);
   useEffect(() => { if (loaded) saveCloud('skeart_categories', categories); }, [categories, loaded]);
-  useEffect(() => { if (loaded) saveCloud('skeart_users', users); }, [users, loaded]);
-  useEffect(() => { if (loaded && shareKey) saveCloud('skeart_schedule_key', shareKey); }, [shareKey, loaded]);
+  useEffect(() => { if (loaded && !sb) store.write('skeart_users', users); }, [users, loaded]);
+  useEffect(() => { if (loaded && !sb && shareKey) store.write('skeart_schedule_key', shareKey); }, [shareKey, loaded]);
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
   // 세트는 EQUIPMENT에 없으므로 set_ 접두사도 유효 처리
@@ -304,7 +423,8 @@ export function App() {
     if (!sb) {
       // 로컬 모드 폴백 (기존 방식)
       if (users.find(u => u.email === em)) return '이미 가입된 이메일입니다.';
-      const hashed = await hashPassword(pw);
+      let hashed;
+      try { hashed = await hashPassword(pw); } catch (e) { return e.message; }
       const u = { name: name.trim(), email: em, phone: ph, pw: hashed, role: ROLE_USER, joinedAt: new Date().toISOString().slice(0,10) };
       setUsers([...users, u]);
       setUser({ name: u.name, email: u.email, role: u.role, joinedAt: u.joinedAt });
@@ -348,14 +468,13 @@ export function App() {
       displayName = data.user.user_metadata?.name || '';
       joinedAt = (data.user.created_at || '').slice(0, 10);
     } else {
-      // 2) 아직 이전 안 된 기존 회원: 옛 목록으로 검증 → 같은 비밀번호로 Auth 계정 자동 생성
-      const legacyList = (await store.cloudReadKey('skeart_users')) || users;
-      const legacy = (legacyList || []).find(x => x.email === em);
-      if (!legacy) return '이메일 또는 비밀번호가 일치하지 않습니다.';
-      const ok = await verifyPassword(pw, legacy.pw);
-      if (!ok) return '이메일 또는 비밀번호가 일치하지 않습니다.';
-      if (legacy.loginBlocked) return '이용이 제한된 계정입니다. 자세한 내용은 카카오톡 채널로 문의해 주세요.';
-      displayName = legacy.name || ''; joinedAt = legacy.joinedAt || '';
+      // 2) 아직 이전 안 된 기존 회원: 서버 함수가 옛 비밀번호를 대조(해시는 브라우저로 안 옴)
+      //    → 맞으면 같은 비밀번호로 Auth 계정 자동 생성
+      const { data: lg, error: lgErr } = await sb.rpc('legacy_login', { p_email: em, p_pw: pw });
+      if (lgErr) return `로그인 확인 중 오류가 발생했습니다: ${lgErr.message}`;
+      if (lg && lg.locked) return '비밀번호를 여러 번 틀려 잠겼습니다. 카카오톡 채널로 비밀번호 재설정을 요청해 주세요.';
+      if (!lg || !lg.ok) return '이메일 또는 비밀번호가 일치하지 않습니다.';
+      displayName = lg.name || ''; joinedAt = lg.joinedAt || '';
       const su = await sb.auth.signUp({ email: em, password: pw, options: { data: { name: displayName } } });
       if (su.error || !su.data?.session) {
         // 이전 실패(메일 인증 설정 등) → 옛 방식으로라도 로그인은 유지
@@ -501,6 +620,40 @@ export function App() {
         } catch (e) { /* 프로필 연동 실패는 접수에 영향 없음 */ }
       })();
     }
+    // ── 클라우드: 서버 함수로만 접수·수정 (접수번호·상태·회원 연결은 서버가 정함) ──
+    if (sb) {
+      const payload = {
+        type, items: items || [], total: total || 0, vat: vat || 0,
+        startDate: startDate || '', startTime: startTime || '', returnDate: returnDate || '', returnTime: returnTime || '',
+        pickupBranch: pickupBranch || '', returnBranch: returnBranch || '',
+        couponLabel: couponLabel || '', couponSaved: couponSaved || 0,
+        gear: gear || '', situation: situation || '', contact: norm(contact), name: norm(name),
+      };
+      try {
+        if (mode === 'edit' && editRefNo) {
+          // 기존 예약 수정: 회원은 본인 계정, 비회원은 접수번호 + 접수 때 연락처가 맞아야 합니다.
+          const { data, error } = await sb.rpc('update_my_order', { p_ref: parseInt(editRefNo), p_contact: payload.contact, p: payload });
+          if (error) return { error: `수정하지 못했습니다. (${error.message})` };
+          if (!data || data.error === 'not_found') return { error: `#${editRefNo} 문의를 찾지 못했어요. 접수번호와, 처음 접수하실 때 입력한 연락처가 맞는지 확인해 주세요.` };
+          if (data.error === 'not_editable') return { error: `#${editRefNo} 문의는 이미 완료·거절되어 수정할 수 없어요. "새 예약"으로 접수해 주세요.` };
+          if (rowSnap.current.orders) rowSnap.current.orders.set(String(data.id), JSON.stringify(data));
+          setOrders(prev => prev.some(o => o.id === data.id) ? prev.map(o => o.id === data.id ? data : o) : (user ? [...prev, data] : prev));
+          reloadPrivate();   // 캘린더에서 빠진 예약을 재고 현황에 반영
+          return data;
+        }
+        const { data, error } = await sb.rpc('submit_order', { p: payload });
+        if (error || !data) return { error: `접수하지 못했습니다. ${error ? `(${error.message})` : ''}` };
+        if (user) {
+          if (rowSnap.current.orders) rowSnap.current.orders.set(String(data.id), JSON.stringify(data));
+          setOrders(prev => [...prev, data]);   // 마이페이지 문의 내역에 바로 표시
+        }
+        return data;
+      } catch (e) {
+        return { error: `서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요. (${e.message || e})` };
+      }
+    }
+
+    // ── 로컬 모드(서버 미설정): 기존 방식 ──
     const fields = {
       type,
       userEmail: user?.email || '',   // 로그인 회원 문의면 계정 연결용으로 저장
@@ -534,16 +687,8 @@ export function App() {
       }
     }
 
-    // 새 접수번호: 서버 시퀀스(원자적)로 발급 → 동시에 접수해도 절대 중복되지 않음.
-    // 서버 미연결·함수 없음·오류 시엔 기존 방식(로컬 max+1)으로 폴백.
-    let refNo = null;
-    if (sb) {
-      try {
-        const { data, error } = await sb.rpc('next_ref_no');
-        if (!error && data != null) refNo = Number(data);
-      } catch (e) { /* 폴백으로 진행 */ }
-    }
-    if (refNo == null) refNo = orders.reduce((m, o) => Math.max(m, o.refNo || 1000), 1000) + 1;
+    // 새 접수번호 (로컬 모드: 이 브라우저 기준 max+1)
+    const refNo = orders.reduce((m, o) => Math.max(m, o.refNo || 1000), 1000) + 1;
 
     const o = {
       id: Date.now().toString().slice(-6),
@@ -636,17 +781,19 @@ export function App() {
         {page === 'guide' && <GuidePage setPage={setPage}/>}
         {page === 'extra' && <ExtraGearPage setPage={setPage} onRecordOrder={recordOrder} ready={loaded}/>}
         {page === 'lookup' && <LookupPage setPage={setPage} orders={orders}/>}
+        {/* 마이페이지: 본인 문의만 (관리자가 열어도 본인 것만) */}
         {page === 'location' && <LocationPage setPage={setPage}/>}
         {page === 'mypage' && (user
-          ? <MyPage user={user} wishlist={wishlist} orders={orders} cart={cart}
+          ? <MyPage user={user} wishlist={wishlist} cart={cart}
+              orders={orders.filter(o => String(o.userEmail || '').toLowerCase() === String(user.email || '').toLowerCase())}
               onLogout={logout} onItemClick={setSelectedItem} onToggleWish={toggleWish}
               onOpenCart={openCart} onEditOrder={editOrderInCart} setPage={setPage} setCategory={setCategory}/>
           : <RequireLogin onAuthOpen={() => setAuthOpen(true)}/>)}
         {page === 'admin' && (!isAdmin
           ? <RequireLogin onAuthOpen={() => setAuthOpen(true)}/>
-          : cloudFailed
-            ? <AdminUnavailable failed={cloudFailed}/>
-            : !loaded
+          : (cloudFailed || privFailed)
+            ? <AdminUnavailable failed={cloudFailed || privFailed}/>
+            : (!loaded || privFor === null || (sb && privFor !== 'admin'))
               ? <AdminUnavailable/>
               : <AdminPage equipment={equipment} setEquipment={setEquipment} orders={orders} setOrders={setOrders} updateOrderStatus={updateOrderStatus} rentals={rentals} setRentals={setRentals}
                   users={memberList} onUpdateUser={updateUserInfo} onDeleteUser={deleteUserNote} categories={categories} setCategories={setCategories}

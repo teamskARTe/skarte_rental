@@ -27,13 +27,21 @@ if (typeof window !== 'undefined') {
   else console.warn('[SKARTE] Supabase 미설정 → localStorage(이 브라우저)로만 동작합니다. key를 설정하세요.');
 }
 
-// 클라우드(공유)로 동기화할 키 — 그 외(장바구니·위시리스트·세션)는 이 브라우저에만 저장
+// 클라우드(공유)로 동기화할 공개 콘텐츠 키 — 그 외(장바구니·위시리스트·세션)는 이 브라우저에만 저장
+// 문의·예약·회원·공유 키는 site_data 가 아니라 전용 테이블(orders, rentals, legacy_users, app_secrets)에
+// 한 건씩 저장합니다. (누구나 읽을 수 있는 site_data 에 개인정보를 두지 않기 위해)
 export const CLOUD_KEYS = [
-  'skeart_equipment_v2', 'skeart_rentals_v2', 'skeart_orders',
+  'skeart_equipment_v2',
   'skeart_homebanner_v2', 'skeart_eventbanners_v2', 'skeart_sets',
   'skeart_bestids', 'skeart_notices', 'skeart_brands', 'skeart_discounts',
-  'skeart_works', 'skeart_users', 'skeart_categories', 'skeart_schedule_key',
+  'skeart_works', 'skeart_categories',
 ];
+
+// 예전 버전이 이 브라우저(localStorage)에 남겨 둔 개인정보 키. 클라우드 연결 시 시작할 때 지웁니다.
+export const PRIVATE_LOCAL_KEYS = ['skeart_orders', 'skeart_rentals_v2', 'skeart_users', 'skeart_schedule_key'];
+export const clearPrivateLocal = () => {
+  PRIVATE_LOCAL_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+};
 
 
 
@@ -112,11 +120,42 @@ export const store = {
     }
     lastLoadError = null;
     const map = {};
-    (data || []).forEach(r => { map[r.key] = r.value; });
+    // 공개 콘텐츠 키만 받습니다 (서버 정책이 바뀌기 전 과도기에 옛 키가 내려와도 무시)
+    (data || []).forEach(r => { if (CLOUD_KEYS.includes(r.key)) map[r.key] = r.value; });
     Object.entries(map).forEach(([k, v]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} });
    
     console.info(`[SKARTE] Supabase에서 ${Object.keys(map).length}개 데이터 로드 완료`);
     return map;
+  },
+};
+
+// ─── 한 건 = 한 행 테이블 (orders, rentals) ───
+// 사이트는 지금처럼 문의·예약을 객체 배열로 다루고, 저장할 때 바뀐 행만 보냅니다.
+// 행 구조: { id: text, data: jsonb(사이트가 쓰는 객체 그대로) }
+const PAGE = 1000; // Supabase 기본 최대 행 수
+export const rowsApi = {
+  // 전체 행 읽기 (1000건 넘으면 나눠서). 실패하면 예외.
+  async list(table, columns = 'id,data') {
+    const out = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await sb.from(table).select(columns).order('id').range(from, from + PAGE - 1);
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < PAGE) break;
+    }
+    return out;
+  },
+  async upsert(table, list) {
+    if (!list.length) return true;
+    const { error } = await sb.from(table).upsert(list.map(x => ({ id: String(x.id), data: x })));
+    if (error) { reportWriteError(table, error); return false; }
+    return true;
+  },
+  async remove(table, ids) {
+    if (!ids.length) return true;
+    const { error } = await sb.from(table).delete().in('id', ids);
+    if (error) { reportWriteError(table, error); return false; }
+    return true;
   },
 };
 

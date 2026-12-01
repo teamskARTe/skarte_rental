@@ -11,13 +11,15 @@ export function ExtraGearPage({ setPage, onRecordOrder, ready = true }) {
   const [copied, setCopied] = useState(false);
 
   const [sending, setSending] = useState(false);
+  const [err, setErr] = useState('');
   const submit = async () => {
     if (!gear.trim() || !name.trim() || !contact.trim() || !ready || sending) return;
-    setSending(true);
+    setSending(true); setErr('');
     try {
       let refNo = null;
       if (onRecordOrder) {
         const saved = await onRecordOrder({ type:'extra', gear, situation, name, contact });
+        if (saved && saved.error) { setErr(saved.error); return; }
         if (saved && saved.refNo) refNo = saved.refNo;
       }
       setDone({ refNo });
@@ -43,7 +45,7 @@ export function ExtraGearPage({ setPage, onRecordOrder, ready = true }) {
         <h1 className="font-display font-bold text-3xl md:text-4xl leading-tight mb-3">요청이 접수되었어요</h1>
         <p className="text-[14px] text-muted leading-relaxed mb-8">
           신규 입고 검토 후 입력하신 연락처로 안내드릴게요.<br/>
-          접수번호는 "내 문의 조회"에서 연락처로 다시 확인할 수 있어요.
+          접수번호는 "내 문의 조회"에서 성함과 연락처로 다시 확인할 수 있어요.
         </p>
 
         {done.refNo && (
@@ -107,7 +109,8 @@ export function ExtraGearPage({ setPage, onRecordOrder, ready = true }) {
               className="w-full border border-line focus:border-ink outline-none px-3 py-3 text-[14px] bg-transparent"/>
           </div>
         </div>
-        <p className="text-[12px] text-muted">연락처로 문의를 조회할 수 있어요. 해당 장비 입고 시 연락드립니다.</p>
+        <p className="text-[12px] text-muted">성함과 연락처로 문의를 조회할 수 있어요. 해당 장비 입고 시 연락드립니다.</p>
+        {err && <div className="border border-red-500 text-red-600 text-[13px] px-4 py-3">{err}</div>}
 
         <button onClick={submit} disabled={!gear.trim() || !name.trim() || !contact.trim() || !ready || sending}
           className="w-full bg-ink text-bg py-4 inline-flex items-center justify-center gap-2 hover-lift disabled:opacity-40">
