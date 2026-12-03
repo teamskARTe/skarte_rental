@@ -25,6 +25,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const [gearCat, setGearCat] = useState('all');
   const [gearQuery, setGearQuery] = useState('');
   const [orderQuery, setOrderQuery] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(null); // 문의 관리: 이름을 눌러 이전 계약내역을 펼친 문의 id
   // 문의 관리 기간 필터 (렌탈 기간이 이 범위와 겹치는 문의만)
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
@@ -342,6 +343,18 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   })();
   const customers = [...allUsers, ...guestCustomers];
   const guestCount = customers.filter(isGuest).length;
+  // 문의 → 고객 연결 (회원 연결을 우선). 문의 관리에서 회원/비회원 표시와 이전 계약내역에 사용
+  const customerByOrder = (() => {
+    const m = new Map();
+    customers.forEach(u => {
+      const member = !isGuest(u);
+      ordersOf(u).forEach(o => {
+        const cur = m.get(o.id);
+        if (!cur || (member && isGuest(cur))) m.set(o.id, u);
+      });
+    });
+    return m;
+  })();
   const stLabelOf = (st) => st==='accepted' ? '수락' : st==='rejected' ? '거절' : st==='completed' ? '완료' : st==='modified' ? '수정' : '대기';
   // 이전 계약내역 (렌탈일 최근순). 누르면 문의 관리에서 해당 접수번호로 바로 검색합니다.
   const historyBlock = (u) => {
@@ -831,8 +844,23 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                       <div className="flex items-start justify-between gap-3 mb-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-display text-lg font-bold">#{o.refNo || o.id}</span>
-                            {o.name && <span className="text-[15px] font-bold">· {o.name}</span>}
+                            <span className="font-display text-lg font-bold">#{o.refNo || o.id}{o.name ? '-' : ''}</span>
+                            {o.name && (
+                              <button type="button" onClick={() => setHistoryOpen(h => h === o.id ? null : o.id)}
+                                title="이전 계약내역 보기"
+                                className="text-[15px] font-bold underline decoration-dotted underline-offset-4 hover:decoration-solid">
+                                {o.name}
+                              </button>
+                            )}
+                            {(() => {
+                              const c = customerByOrder.get(o.id);
+                              const member = c ? !isGuest(c) : false;
+                              return (
+                                <span className={`text-[11px] font-mono px-2 py-0.5 ${member ? 'bg-ink text-white' : 'border border-ink text-ink'}`}>
+                                  {member ? '회원' : '비회원'}
+                                </span>
+                              );
+                            })()}
                             <span className={`text-[11px] font-mono px-2 py-0.5 ${stBadge(st)}`}>{stLabel(st)}</span>
                             <span className="text-[11px] font-mono px-2 py-0.5 border border-line text-muted">{o.type==='extra' ? '추가장비' : '대여'}</span>
                             {blackMatch(o) && (
@@ -850,6 +878,13 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                         </div>
                         {headTotal > 0 && <div className="font-mono text-[14px] font-bold shrink-0">{won(headTotal)}</div>}
                       </div>
+                      {historyOpen === o.id && (
+                        <div className="mb-4 p-3 bg-[#F7F7F7] border border-line">
+                          {customerByOrder.get(o.id)
+                            ? historyBlock(customerByOrder.get(o.id))
+                            : <div className="text-[12px] text-muted">연락처가 없어 이전 계약내역을 찾을 수 없습니다.</div>}
+                        </div>
+                      )}
 
                       {/* 내용 */}
                       {o.type==='extra' ? (
