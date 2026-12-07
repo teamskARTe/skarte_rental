@@ -174,18 +174,27 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
     return `[대여 문의]\n\n${refLine}${whoLine}${rentLine}${backLine}\n${lines}\n\n────────────${p7Line}${p3Line}${couponLine}\n렌탈료 합계 · ${won(afterDiscount)}${vatLine}\n합계(VAT 포함) · ${won(total)}\n\n※ 이 내용을 채팅창에 붙여넣어 보내주세요.`;
   };
 
-  // 문의 저장(접수번호 발급) → 메시지 복사 → 카카오톡 채널 열기
-  // 접수번호를 서버에서 받아오느라 비동기라, 팝업 차단을 피하려고 채널 창을 클릭 즉시 먼저 엽니다.
+  // 2단계 접수:
+  //  ① "문의 접수하기" → 서버에서 접수번호 발급 (카카오톡으로 넘어가기 전에 접수를 끝냄)
+  //  ② "내용 복사하고 카카오톡 보내기" → 복사 + 채널 열기 (같은 터치 안에서 → 팝업·복사 차단 없음)
+  // 예전처럼 카톡 창을 먼저 열면, 휴대폰에서는 앱 전환 순간 접수가 끊기거나 실패 안내를 못 보는 일이 있었습니다.
   const [sending, setSending] = useState(false);
-  const sendToKakao = async () => {
-    if (selItems.length === 0 || hasUnsetDays || !ready || sending) return;
+  const [done, setDone] = useState(null);          // 접수 완료 { refNo }
+  const [whoErr, setWhoErr] = useState(false);     // 성함·연락처 미입력 강조
+  const nameMissing = !orderName.trim();
+  const contactMissing = orderContact.replace(/\D/g, '').length < 9;
+  // 접수 후 내용(장비·일정·성함 등)을 바꾸면 다시 접수하도록 초기화
+  const orderSig = JSON.stringify([selItems.map(i => [i.id, i.qty, i.days]), startDate, startTime, returnDate, returnTime,
+    pickupBranch, returnBranch, orderName, orderContact, orderMode, editRefNo]);
+  useEffect(() => { setDone(null); setLastMsg(''); setCopyState(null); }, [orderSig]);
+
+  const submitOrder = async () => {
+    if (selItems.length === 0 || hasUnsetDays || !ready || sending || done) return;
+    if (nameMissing || contactMissing) { setWhoErr(true); setCopyState('need-who'); return; }
     // 기존 예약 수정인데 접수번호를 안 적었으면 막습니다.
     if (orderMode === 'edit' && !editRefNo.trim()) { setCopyState('need-ref'); return; }
     setSending(true);
-    // 1) 사용자 클릭 즉시 채널 창 열기 (async 이후 window.open은 차단될 수 있음)
-    const win = window.open(KAKAO_URL, '_blank', 'noopener');
     try {
-      // 2) 접수 저장 + 접수번호 발급/갱신
       let refNo = '';
       if (onRecordOrder) {
         const saved = await onRecordOrder({
@@ -205,22 +214,27 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
         }
         if (saved && saved.refNo) refNo = saved.refNo;
       }
-      // 3) 메시지 만들어 클립보드에 복사
+      if (!refNo) { setSubmitError('접수번호를 받지 못했습니다. 다시 눌러 주세요.'); setCopyState('error'); return; }
       const msg = buildMessage(refNo);
       setLastMsg(msg);
-      const ok = await copyText(msg);
-      setCopyState(ok ? 'copied' : 'failed');
-      // 팝업이 차단됐으면 한 번 더 시도
-      if (!win) { try { window.open(KAKAO_URL, '_blank', 'noopener'); } catch (e) {} }
+      setDone({ refNo });
+      setCopyState('done');
     } finally {
       setSending(false);
     }
   };
 
-  // 이미 만든 메시지를 다시 복사 (문의를 새로 접수하지 않음)
+  // ② 복사 + 카카오톡 채널 열기 (같은 터치 안에서 실행)
+  const openKakaoWithMsg = () => {
+    if (!done || !lastMsg) return;
+    copyText(lastMsg).then(ok => setCopyState(ok ? 'copied' : 'failed'));
+    window.open(KAKAO_URL, '_blank', 'noopener');
+  };
+
+  // 접수된 내용만 다시 복사 (접수 전에는 사용 불가 → 접수번호 없는 메시지가 나가지 않도록)
   const recopy = () => {
-    const msg = lastMsg || buildMessage('');
-    copyText(msg).then(ok => setCopyState(ok ? 'copied' : 'failed'));
+    if (!done || !lastMsg) return;
+    copyText(lastMsg).then(ok => setCopyState(ok ? 'copied' : 'failed'));
   };
 
   return (
@@ -515,17 +529,17 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
                 {/* 성함·연락처 (문의 조회용) */}
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[13px] font-bold text-ink block mb-2">성함</label>
+                    <label className="text-[13px] font-bold text-ink block mb-2">성함 <span className="text-red-500">*</span></label>
                     <input value={orderName} onChange={e => setOrderName(e.target.value)} placeholder="예) 김감독"
-                      className="w-full border border-line focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg"/>
+                      className={`w-full border ${whoErr && nameMissing ? 'border-red-500' : 'border-line'} focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg`}/>
                   </div>
                   <div>
-                    <label className="text-[13px] font-bold text-ink block mb-2">연락처</label>
-                    <input value={orderContact} onChange={e => setOrderContact(formatPhone(e.target.value))} placeholder="010-0000-0000"
-                      className="w-full border border-line focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg"/>
+                    <label className="text-[13px] font-bold text-ink block mb-2">연락처 <span className="text-red-500">*</span></label>
+                    <input value={orderContact} onChange={e => setOrderContact(formatPhone(e.target.value))} placeholder="010-0000-0000" inputMode="tel"
+                      className={`w-full border ${whoErr && contactMissing ? 'border-red-500' : 'border-line'} focus:border-ink outline-none px-3 py-2.5 text-[14px] bg-bg`}/>
                   </div>
                 </div>
-                <p className="text-[12px] text-muted mt-1.5">연락처로 나중에 문의 내역을 조회할 수 있어요.</p>
+                <p className="text-[12px] text-muted mt-1.5">성함과 연락처는 접수번호 발급에 꼭 필요해요. 나중에 문의 내역을 조회할 때도 쓰입니다.</p>
 
                 {/* 접수 방식: 새 예약 / 기존 예약 수정 (택1) */}
                 <div className="mt-4 border-t border-line pt-4">
@@ -583,10 +597,25 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
                 <div className="text-[12px] text-muted mt-0.5">내용을 확인한 뒤 다시 시도하시거나, 카카오톡 채널로 문의해 주세요.</div>
               </div>
             )}
-            {copyState === 'copied' && (
-              <div className="mb-3 border border-ink bg-[#FAFAFA] px-4 py-3 fade-in">
-                <div className="text-[13px] font-bold text-ink mb-0.5">문의 내용이 복사되었습니다</div>
-                <div className="text-[12px] text-muted">카카오톡 채팅창에 <span className="font-bold text-ink">붙여넣기(Ctrl+V)</span> 해서 보내주세요.</div>
+            {copyState === 'need-who' && (
+              <div className="mb-3 border border-red-500 bg-[#FFF1F1] px-4 py-3 fade-in">
+                <div className="text-[13px] font-bold text-red-600">
+                  {nameMissing && contactMissing ? '성함과 연락처를' : nameMissing ? '성함을' : '연락처를'} 입력해 주세요.
+                </div>
+                <div className="text-[12px] text-muted mt-0.5">접수번호 발급에 필요해요. 위쪽 입력칸에 적어 주세요.</div>
+              </div>
+            )}
+            {done && (
+              <div className="mb-3 border-2 border-ink bg-[#FAFAFA] px-4 py-3 fade-in">
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="text-[13px] font-bold text-ink">접수 완료</div>
+                  <div className="font-display text-2xl font-bold">#{done.refNo}</div>
+                </div>
+                <div className="text-[12px] text-muted mt-1">
+                  {copyState === 'copied'
+                    ? <>내용이 복사되었어요. 카카오톡 채팅창에 <span className="font-bold text-ink">붙여넣기</span> 해서 보내주세요.</>
+                    : <>아래 버튼을 누르면 내용이 복사되고 카카오톡이 열려요. 채팅창에 <span className="font-bold text-ink">붙여넣기</span> 해서 보내주세요.</>}
+                </div>
               </div>
             )}
             {copyState === 'failed' && (
@@ -597,13 +626,20 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
               </div>
             )}
 
-            <button onClick={sendToKakao} disabled={selItems.length === 0 || hasUnsetDays || !ready || sending}
-              className="w-full bg-kakao text-ink py-4 inline-flex items-center justify-center gap-2 hover-lift disabled:opacity-40 disabled:cursor-not-allowed">
-              <Ico.chat className="w-4 h-4"/> {!ready ? '불러오는 중… 잠시만요' : sending ? '접수 중…' : hasUnsetDays ? '대여일을 설정해 주세요' : '내용 복사하고 카카오톡 문의'}
-            </button>
+            {done ? (
+              <button onClick={openKakaoWithMsg}
+                className="w-full bg-kakao text-ink py-4 inline-flex items-center justify-center gap-2 hover-lift">
+                <Ico.chat className="w-4 h-4"/> ② 내용 복사하고 카카오톡 보내기
+              </button>
+            ) : (
+              <button onClick={submitOrder} disabled={selItems.length === 0 || hasUnsetDays || !ready || sending}
+                className="w-full bg-ink text-bg py-4 inline-flex items-center justify-center gap-2 hover-lift disabled:opacity-40 disabled:cursor-not-allowed">
+                {!ready ? '불러오는 중… 잠시만요' : sending ? '접수 중…' : hasUnsetDays ? '대여일을 설정해 주세요' : '① 문의 접수하기 (접수번호 발급)'}
+              </button>
+            )}
             <div className="flex items-center justify-between mt-3 gap-3">
               <button onClick={onClear} className="font-mono text-[11px] uppercase tracking-wider text-muted hover:text-ink underline-grow shrink-0">전체 비우기</button>
-              <button onClick={recopy} disabled={selItems.length === 0 || hasUnsetDays}
+              <button onClick={recopy} disabled={!done}
                 className="text-[12px] border border-line hover:border-ink px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
                 내용만 다시 복사
               </button>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Footer } from './components/Footer';
 import { Nav } from './components/Nav';
@@ -125,7 +125,22 @@ export function App() {
   // ── Supabase 클라우드 데이터 초기 로드 (설정 시) ──
   useEffect(() => {
     if (!sb) { setLoaded(true); return; }
-    store.cloudLoad().then(map => {
+    // 휴대폰 신호가 잠깐 끊겨 첫 로드가 실패하면 장바구니 버튼이 "불러오는 중"에서 멈추므로,
+    // 몇 번(약 15초 동안) 다시 시도한 뒤에만 실패로 처리합니다.
+    const loadWithRetry = async () => {
+      const waits = [0, 1500, 4000, 9000];
+      for (let i = 0; i < waits.length; i++) {
+        if (waits[i]) await new Promise(r => setTimeout(r, waits[i]));
+        try {
+          const map = await store.cloudLoad();
+          if (map) return map;
+        } catch (e) {
+          if (i === waits.length - 1) throw e;
+        }
+      }
+      return null;
+    };
+    loadWithRetry().then(map => {
       if (!map) {
         // 로드 실패(네트워크 등). 여기서 저장을 열어주면 이 브라우저에 남아 있던
         // 예전 값이 클라우드를 덮어써 관리자 수정본이 사라집니다. 그래서 막아둡니다.
@@ -378,6 +393,8 @@ export function App() {
   // 문의·예약·회원·공유 키: 클라우드 연결 시엔 위의 전용 테이블 저장(syncRows 등)을 쓰고,
   // 로컬 모드(서버 미설정)에서만 이 브라우저에 저장합니다.
   useEffect(() => { if (loaded && !sb) store.write('skeart_orders', orders); }, [orders, loaded]);
+  // 관리자가 지운 문의는 데이터에 '삭제됨'(deleted)으로 남기고, 화면에는 보여주지 않습니다.
+  const liveOrders = useMemo(() => orders.filter(o => !o.deleted), [orders]);
   useEffect(() => { store.write('skeart_session', user); }, [user]);
   useEffect(() => { if (loaded) saveCloud('skeart_equipment_v2', equipment); }, [equipment, loaded]);
   useEffect(() => { if (loaded && !sb) store.write('skeart_rentals_v2', rentals); }, [rentals, loaded]);
@@ -606,6 +623,17 @@ export function App() {
   // 접수 방식은 손님이 명시적으로 선택합니다:
   //  - mode 'new'  : 새 접수번호 발급
   //  - mode 'edit' : editRefNo(기존 접수번호)의 예약을 이 내용으로 갱신하고 '수정됨'으로 표시
+  // 서버 접수 함수의 오류 코드 → 손님에게 보여줄 안내
+  const submitErrorText = (error, head = '접수하지 못했습니다.') => {
+    const m = String(error?.message || '');
+    if (m.includes('name_and_contact_required')) return '성함과 연락처를 입력해 주세요.';
+    if (m.includes('no_items')) return '장바구니에 선택된 장비가 없습니다.';
+    if (m.includes('too_many_items')) return '한 번에 60개까지 접수할 수 있어요. 나눠서 접수해 주세요.';
+    if (m.includes('no_gear')) return '필요한 장비를 입력해 주세요.';
+    if (m.includes('payload_too_large')) return '내용이 너무 깁니다. 메모를 줄여 주세요.';
+    if (/fetch|network|Load failed/i.test(m)) return '인터넷 연결이 불안정해 접수하지 못했어요. 다시 눌러 주세요.';
+    return `${head} 잠시 후 다시 눌러 주세요.${m ? ` (${m})` : ''}`;
+  };
   const recordOrder = async ({ items, total, startDate, type = 'cart', gear, situation, contact, name,
     startTime, returnDate, returnTime, pickupBranch, returnBranch, vat,
     couponLabel, couponSaved, mode = 'new', editRefNo = '' }) => {
@@ -633,7 +661,7 @@ export function App() {
         if (mode === 'edit' && editRefNo) {
           // 기존 예약 수정: 회원은 본인 계정, 비회원은 접수번호 + 접수 때 연락처가 맞아야 합니다.
           const { data, error } = await sb.rpc('update_my_order', { p_ref: parseInt(editRefNo), p_contact: payload.contact, p: payload });
-          if (error) return { error: `수정하지 못했습니다. (${error.message})` };
+          if (error) return { error: submitErrorText(error, '수정하지 못했습니다.') };
           if (!data || data.error === 'not_found') return { error: `#${editRefNo} 문의를 찾지 못했어요. 접수번호와, 처음 접수하실 때 입력한 연락처가 맞는지 확인해 주세요.` };
           if (data.error === 'not_editable') return { error: `#${editRefNo} 문의는 이미 완료·거절되어 수정할 수 없어요. "새 예약"으로 접수해 주세요.` };
           if (rowSnap.current.orders) rowSnap.current.orders.set(String(data.id), JSON.stringify(data));
@@ -642,7 +670,7 @@ export function App() {
           return data;
         }
         const { data, error } = await sb.rpc('submit_order', { p: payload });
-        if (error || !data) return { error: `접수하지 못했습니다. ${error ? `(${error.message})` : ''}` };
+        if (error || !data) return { error: submitErrorText(error) };
         if (user) {
           if (rowSnap.current.orders) rowSnap.current.orders.set(String(data.id), JSON.stringify(data));
           setOrders(prev => [...prev, data]);   // 마이페이지 문의 내역에 바로 표시
@@ -678,7 +706,7 @@ export function App() {
     // 재수락 시 다시 만들도록 제거합니다. 번호를 못 찾으면 아래 새 접수로 진행합니다.
     if (mode === 'edit' && editRefNo) {
       const rno = parseInt(editRefNo);
-      const idx = orders.findIndex(o => o.refNo === rno);
+      const idx = orders.findIndex(o => o.refNo === rno && !o.deleted);
       if (idx >= 0) {
         const updated = { ...orders[idx], ...fields, status: 'modified', date: new Date().toISOString().slice(0,10) };
         setOrders(prev => prev.map((o, i) => i === idx ? updated : o));
@@ -780,12 +808,12 @@ export function App() {
         {page === 'gear'  && <GearPage category={category} setCategory={setCategory} onItemClick={setSelectedItem} wishlist={wishlist} onToggleWish={toggleWish} query={gearSearch} setQuery={setGearSearch} rentals={rentals}/>}
         {page === 'guide' && <GuidePage setPage={setPage}/>}
         {page === 'extra' && <ExtraGearPage setPage={setPage} onRecordOrder={recordOrder} ready={loaded}/>}
-        {page === 'lookup' && <LookupPage setPage={setPage} orders={orders}/>}
+        {page === 'lookup' && <LookupPage setPage={setPage} orders={liveOrders}/>}
         {/* 마이페이지: 본인 문의만 (관리자가 열어도 본인 것만) */}
         {page === 'location' && <LocationPage setPage={setPage}/>}
         {page === 'mypage' && (user
           ? <MyPage user={user} wishlist={wishlist} cart={cart}
-              orders={orders.filter(o => String(o.userEmail || '').toLowerCase() === String(user.email || '').toLowerCase())}
+              orders={liveOrders.filter(o => String(o.userEmail || '').toLowerCase() === String(user.email || '').toLowerCase())}
               onLogout={logout} onItemClick={setSelectedItem} onToggleWish={toggleWish}
               onOpenCart={openCart} onEditOrder={editOrderInCart} setPage={setPage} setCategory={setCategory}/>
           : <RequireLogin onAuthOpen={() => setAuthOpen(true)}/>)}
@@ -795,7 +823,7 @@ export function App() {
             ? <AdminUnavailable failed={cloudFailed || privFailed}/>
             : (!loaded || privFor === null || (sb && privFor !== 'admin'))
               ? <AdminUnavailable/>
-              : <AdminPage equipment={equipment} setEquipment={setEquipment} orders={orders} setOrders={setOrders} updateOrderStatus={updateOrderStatus} rentals={rentals} setRentals={setRentals}
+              : <AdminPage equipment={equipment} setEquipment={setEquipment} orders={liveOrders} setOrders={setOrders} updateOrderStatus={updateOrderStatus} rentals={rentals} setRentals={setRentals}
                   users={memberList} onUpdateUser={updateUserInfo} onDeleteUser={deleteUserNote} categories={categories} setCategories={setCategories}
                   shareKey={shareKey} onRegenerateShareKey={regenerateShareKey}
                   homeBanner={homeBanner} setHomeBanner={setHomeBanner}

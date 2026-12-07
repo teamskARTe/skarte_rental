@@ -1158,7 +1158,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                           )}
                           <button onClick={() => {
                               if (!confirm(`문의 #${o.refNo||o.id}을(를) 삭제할까요?\n캘린더에 등록된 예약 일정도 함께 삭제됩니다.`)) return;
-                              setOrders(prev => prev.filter(x => x.id !== o.id));
+                              // 실제로 지우지 않고 '삭제됨'으로 표시 → 화면에서만 숨김 (빈 접수번호 추적·복구용)
+                              setOrders(prev => prev.map(x => x.id === o.id ? { ...x, deleted: true, deletedAt: new Date().toISOString() } : x));
                               // 이 문의와 연결된 캘린더 예약도 함께 삭제
                               setRentals(prev => prev.filter(r => !rentalLinkedTo(r, o)));
                             }}
