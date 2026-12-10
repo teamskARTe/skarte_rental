@@ -79,9 +79,9 @@ export function EquipDetailModal({ item, rentals, equipment, sets = [], onAdd, o
                     { k:'일일 대여료', v:won(item.price) },
                     { k:'3일 (-10%)', v:won(Math.round(item.price*3*0.9)) },
                     { k:'7일 (-20%)', v:won(Math.round(item.price*7*0.8)) },
-                    { k:'보유 재고', v:`${item.stock}대` },
+                    { k:'보유 수량', v:`${item.stock}대` },
                     { k:'오늘 대여중', v:`${activeQty}대` },
-                    { k:'가용 재고', v:`${Math.max(0, item.stock - activeQty)}대` },
+                    { k:'가용 수량', v:`${Math.max(0, item.stock - activeQty)}대` },
                   ].map(row => (
                     <div key={row.k} className="flex items-center justify-between px-4 py-3">
                       <span className="font-mono text-[12px] uppercase tracking-wider text-muted">{row.k}</span>

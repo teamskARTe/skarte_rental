@@ -764,6 +764,9 @@ export function App() {
             returnBranch: o.returnBranch || '',
             fromOrder: o.refNo,
             fromOrderId: o.id,
+            // 관리자가 고른 장비 번호 (같은 장비가 여러 대일 때)
+            ...(Array.isArray(it.units) && it.units.length ? { units: it.units } : {}),
+            ...(it.partUnits ? { partUnits: it.partUnits } : {}),
           }));
         if (newRentals.length) {
           setRentals(prevR => {

@@ -3,6 +3,7 @@ import { Ico } from '../../components/Ico';
 import { EquipCtx, SiteCtx, CategoriesCtx } from '../../context';
 import { EQUIPMENT, ACTIVE_BRANCHES, branchName } from '../../data/defaults';
 import { copyText, won, KAKAO_URL, formatPhone } from '../../lib/format';
+import { kstDateTime } from '../../lib/stock';
 
 export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecordOrder, user, onAuthOpen, ready = true, prefill = null }) {
   const CATEGORIES = useContext(CategoriesCtx);
@@ -167,7 +168,7 @@ export function CartPanel({ cart, onClose, onUpdate, onRemove, onClear, onRecord
     const rentLine = startDate ? `렌탈 · ${fmtDate(startDate)} ${startTime} · ${branchName(pickupBranch)}\n` : '';
     const backLine = returnDate ? `반납 · ${fmtDate(returnDate)} ${returnTime} · ${branchName(returnBranch)}\n` : '';
     // 접수번호·성함·연락처는 한 채팅방에서 여러 문의를 구분할 수 있도록 항상 표시합니다.
-    const refLine = `접수번호 · #${refNo || '(발급 예정)'}\n`;
+    const refLine = `접수번호 · #${refNo || '(발급 예정)'}\n접수일시 · ${kstDateTime(new Date().toISOString())}\n`;
     const whoLine = `성함 · ${orderName || '(미입력)'}\n연락처 · ${orderContact || '(미입력)'}\n`;
 
     const vatLine = `\n부가세(VAT 10%) · +${won(vat)}`;

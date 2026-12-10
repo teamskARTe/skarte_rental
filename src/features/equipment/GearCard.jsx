@@ -24,7 +24,7 @@ export function GearCard({ item, onClick }) {
       <div className="mt-1 text-[13px] text-muted">{item.sub}</div>
       <div className="mt-6 flex items-baseline justify-between">
         <span className="font-mono text-[16px] font-bold">{priceLabel(item.price)}{item.price>0 && <span className="text-muted font-normal"> / 일</span>}</span>
-        <span className="text-[14px] text-muted">재고 {item.stock}대</span>
+        <span className="text-[14px] text-muted">수량 {item.stock}대</span>
       </div>
     </button>
   );

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useContext } from 'react';
-import { CategoriesCtx } from '../../context';
+import { CategoriesCtx, SiteCtx } from '../../context';
+import { expandSetRentals } from '../../lib/stock';
 import { rentalEndStr } from '../../data/defaults';
 import { Ico } from '../../components/Ico';
 import { RentalCalendar } from '../rentals/RentalCalendar';
@@ -7,6 +8,7 @@ import { priceLabel, won } from '../../lib/format';
 
 export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rentals }) {
   const todayStr = new Date().toISOString().slice(0,10);
+  const { sets } = useContext(SiteCtx) || {};
   const [chkStart, setChkStart] = useState(todayStr);
   const [chkDays, setChkDays] = useState(1);
   // 장바구니에 담을 대여 일수·수량 (일수는 지우고 다시 입력할 수 있게 빈 값 허용)
@@ -29,7 +31,8 @@ export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rent
   // 선택 기간 중 가용 대수 = 총 재고 − 기간 내 최대 동시 예약 수량
   const avail = useMemo(() => {
     if (!item) return { qty: 0, peak: 0 };
-    const mine = (rentals || []).filter(r => r.gearId === item.id);
+    // 세트 예약은 구성 장비 예약으로도 집계 (세트에 구성 장비가 등록된 경우)
+    const mine = expandSetRentals(rentals, sets).filter(r => r.gearId === item.id);
     const start = new Date(chkStart);
     let peak = 0;
     for (let d = 0; d < Math.max(1, chkDays); d++) {
@@ -42,7 +45,7 @@ export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rent
       peak = Math.max(peak, booked);
     }
     return { qty: Math.max(0, item.stock - peak), peak };
-  }, [item, rentals, chkStart, chkDays]);
+  }, [item, rentals, sets, chkStart, chkDays]);
 
   if (!item) return null;
   const CATEGORIES = useContext(CategoriesCtx);
@@ -89,7 +92,7 @@ export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rent
                 ))}
                 <li className="flex gap-3 border-b border-line pb-2">
                   <span className="font-mono text-[12px] text-muted">·</span>
-                  <span>재고 {item.stock}대</span>
+                  <span>수량 {item.stock}대</span>
                 </li>
               </ul>
             </div>

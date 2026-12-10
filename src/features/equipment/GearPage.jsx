@@ -4,12 +4,30 @@ import { EquipCtx, SiteCtx, CategoriesCtx } from '../../context';
 import { EQUIPMENT } from '../../data/defaults';
 import { EventBanner } from '../content/EventBanner';
 import { priceLabel, won } from '../../lib/format';
+import { expandSetRentals, peakBookedMap } from '../../lib/stock';
+
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 
 export function GearPage({ category, setCategory, onItemClick, wishlist, onToggleWish, query, setQuery, rentals }) {
   const CATEGORIES = useContext(CategoriesCtx);
   const EQUIPMENT = useContext(EquipCtx);
   const { sets } = useContext(SiteCtx);
   const [sort, setSort] = useState('default');
+  // 대여 가능한 장비만: 대여 예정 기간을 넣으면 수락된 예약(캘린더)과 겹치지 않고 남는 장비만 보여줍니다.
+  const [availOn, setAvailOn] = useState(false);
+  const [aFrom, setAFrom] = useState(todayStr());
+  const [aTo, setATo] = useState('');
+  const aEnd = aTo && aTo >= aFrom ? aTo : aFrom;
+  const peak = useMemo(() => availOn ? peakBookedMap(expandSetRentals(rentals, sets), aFrom, aEnd) : {},
+    [availOn, rentals, sets, aFrom, aEnd]);
+  const freeOf = (e) => Math.max(0, (parseInt(e.stock) || 0) - (peak[e.id] || 0));
+  const setFree = (s) => {
+    if (Array.isArray(s.parts) && s.parts.length) {
+      return s.parts.every(p => { const g = EQUIPMENT.find(e => e.id === p.id); return g && freeOf(g) >= (parseInt(p.qty) || 1); });
+    }
+    return !(peak[s.id] > 0);
+  };
+  const shownSets = availOn ? (sets || []).filter(setFree) : (sets || []);
 
   // 장비별 누적 대여 수량(대여 일정 기준) → 인기순
   const rentCount = useMemo(() => {
@@ -21,13 +39,14 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
   const filtered = useMemo(() => {
     let list = EQUIPMENT.filter(e =>
       (category === 'all' || e.cat === category) &&
-      (query === '' || e.name.toLowerCase().includes(query.toLowerCase()) || e.sub.includes(query))
+      (query === '' || e.name.toLowerCase().includes(query.toLowerCase()) || e.sub.includes(query)) &&
+      (!availOn || freeOf(e) >= 1)
     );
     if (sort === 'popular') list = [...list].sort((a,b) => (rentCount[b.id]||0) - (rentCount[a.id]||0));
     else if (sort === 'priceHigh') list = [...list].sort((a,b) => b.price - a.price);
     else if (sort === 'priceLow') list = [...list].sort((a,b) => a.price - b.price);
     return list;
-  }, [category, query, EQUIPMENT, sort, rentCount]);
+  }, [category, query, EQUIPMENT, sort, rentCount, availOn, peak]);
 
   const SORTS = [
     { id:'default',   label:'기본순' },
@@ -43,14 +62,14 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
       <p className="text-[13px] text-muted mb-12">모든 장비 가격은 VAT 미포함입니다. 문의 시 부가세 10%가 별도로 부과됩니다.</p>
 
       {/* 세트 상품 */}
-      {sets && sets.length > 0 && (
+      {shownSets.length > 0 && (
       <div className="mb-6 border-t border-line pt-6">
         <div className="flex items-baseline justify-between mb-4">
           <h2 className="font-display font-bold text-2xl md:text-3xl leading-none">세트 상품</h2>
           <span className="text-[13px] text-muted">묶음 대여 시 할인가 적용</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line">
-          {sets.map(s => (
+          {shownSets.map(s => (
             <button key={s.id} onClick={() => onItemClick({ id:s.id, cat:'set', name:s.name, sub:s.items, price:s.price, listPrice:s.listPrice, stock:1, bookable:true, isSet:true, note:s.note })}
               className="group bg-bg p-5 text-left hover-lift invert-hover flex flex-col">
               <div className="font-display font-bold text-xl leading-none mb-2">{s.name}</div>
@@ -95,6 +114,11 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
       <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
         <div className="text-[12px] text-muted">{filtered.length}개 · 일일 대여료 기준</div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <button onClick={() => setAvailOn(v => !v)}
+            className={`px-3 py-1.5 text-[12px] tracking-tight border inline-flex items-center gap-1.5 ${availOn ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink text-muted'}`}>
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="16" rx="1"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            대여 가능 장비
+          </button>
           {SORTS.map(s => (
             <button key={s.id} onClick={() => setSort(s.id)}
               className={`px-3 py-1.5 text-[12px] tracking-tight border inline-flex items-center gap-1 ${sort===s.id ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink text-muted'}`}>
@@ -105,6 +129,18 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
           ))}
         </div>
       </div>
+
+      {availOn && (
+        <div className="border border-ink bg-[#FAFAFA] px-4 py-3 mb-6 flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="font-bold">대여 예정일</span>
+          <input type="date" value={aFrom} min={todayStr()} onChange={e => setAFrom(e.target.value || todayStr())}
+            className="border border-line focus:border-ink outline-none px-2 py-1.5 bg-bg font-mono text-[13px]"/>
+          <span className="text-muted">~</span>
+          <input type="date" value={aTo} min={aFrom} onChange={e => setATo(e.target.value)}
+            className="border border-line focus:border-ink outline-none px-2 py-1.5 bg-bg font-mono text-[13px]"/>
+          <span className="text-muted text-[12px] w-full sm:w-auto">확정된 예약과 겹치지 않아 이 기간에 빌릴 수 있는 장비만 보여드려요. (반납일을 비우면 하루)</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-px bg-line">
         {filtered.map(item => {
@@ -130,13 +166,13 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
             <div className="mt-1 text-[13px] text-muted">{item.sub}</div>
             <div className="mt-5 flex items-baseline justify-between">
               <span className="font-mono text-[16px] font-bold">{priceLabel(item.price)}{item.price>0 && <span className="text-muted font-normal"> / 일</span>}</span>
-              <span className="text-[14px] text-muted">재고 {item.stock}대</span>
+              <span className="text-[14px] text-muted">{availOn ? <>대여 가능 <b className="text-ink">{freeOf(item)}</b> / {item.stock}대</> : <>수량 {item.stock}대</>}</span>
             </div>
           </div>
           );
         })}
         {filtered.length === 0 && (
-          <div className="bg-bg p-12 col-span-full text-center text-muted">검색 결과가 없습니다.</div>
+          <div className="bg-bg p-12 col-span-full text-center text-muted">{availOn ? '이 기간에 대여 가능한 장비가 없습니다.' : '검색 결과가 없습니다.'}</div>
         )}
       </div>
     </section>

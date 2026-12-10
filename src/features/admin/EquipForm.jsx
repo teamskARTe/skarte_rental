@@ -57,7 +57,7 @@ export function EquipForm({ form: initial, onSave, onClose }) {
                 className="w-full border border-line focus:border-ink outline-none px-3 py-3 text-[14px] mt-1 bg-transparent" placeholder="80000"/>
             </div>
             <div>
-              <label className="font-mono text-[11px] uppercase tracking-wider text-muted">재고 (대)</label>
+              <label className="font-mono text-[11px] uppercase tracking-wider text-muted">수량 (대)</label>
               <input type="number" value={form.stock} onChange={e=>setForm({...form,stock:e.target.value})}
                 className="w-full border border-line focus:border-ink outline-none px-3 py-3 text-[14px] mt-1 bg-transparent" placeholder="3"/>
             </div>

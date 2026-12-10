@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Ico } from '../components/Ico';
 import { won, formatPhone } from '../lib/format';
 import { sb } from '../lib/supabase';
+import { orderWhen } from '../lib/stock';
 
 // 연락처 정규화 (숫자만)
 const normPhone = (s) => String(s || '').replace(/[^0-9]/g, '');
@@ -93,7 +94,7 @@ export function LookupPage({ setPage, orders }) {
                     <span className={`text-[11px] font-mono px-2 py-0.5 ${stClass(st)}`}>{stLabel(st)}</span>
                     <span className="text-[11px] font-mono px-2 py-0.5 border border-line text-muted">{o.type === 'extra' ? '추가장비' : '대여'}</span>
                   </div>
-                  <div className="font-mono text-[12px] text-muted">{o.date}</div>
+                  <div className="font-mono text-[12px] text-muted">{orderWhen(o)}</div>
                 </div>
                 {o.type === 'extra' ? (
                   <div className="text-[13px]"><span className="text-muted">요청 장비:</span> {o.gear}</div>

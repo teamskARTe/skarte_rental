@@ -169,7 +169,7 @@ export function RentalForm({ equipment, sets = [], defaultStart, defaultGearId, 
               <select value={addGearId} onChange={e=>setAddGearId(e.target.value)}
                 className="flex-1 min-w-0 text-[13px] border border-line focus:border-ink outline-none px-2 py-2 bg-transparent">
                 <option value="">+ 장비·세트 추가…</option>
-                {pickOptions.map(o => <option key={o.id} value={o.id}>{o.label}{o.stock != null ? ` (재고 ${o.stock})` : ''}</option>)}
+                {pickOptions.map(o => <option key={o.id} value={o.id}>{o.label}{o.stock != null ? ` (수량 ${o.stock})` : ''}</option>)}
               </select>
               <button onClick={addRow} disabled={!addGearId}
                 className="shrink-0 text-[12px] border border-ink px-4 py-2 hover-lift disabled:opacity-40 disabled:cursor-not-allowed">추가</button>

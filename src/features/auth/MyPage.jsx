@@ -4,6 +4,7 @@ import { Ico } from '../../components/Ico';
 import { EquipCtx, CategoriesCtx, SiteCtx } from '../../context';
 import { EQUIPMENT, roleLabel, branchName } from '../../data/defaults';
 import { calcPrice, calcPriceFor, priceLabel, won } from '../../lib/format';
+import { orderWhen } from '../../lib/stock';
 
 const WD = ['일','월','화','수','목','금','토'];
 const fmtDT = (iso, time) => {
@@ -83,7 +84,7 @@ export function MyPage({ user, wishlist, orders, cart, onLogout, onItemClick, on
               return (
               <div key={o.id} className="bg-bg p-5 md:p-6">
                 <div className="flex items-center justify-between mb-2">
-                  <div className="font-mono text-[12px] text-muted">#{o.refNo || o.id} · {o.date} · {stText(o.status)}</div>
+                  <div className="font-mono text-[12px] text-muted">#{o.refNo || o.id} · {orderWhen(o)} · {stText(o.status)}</div>
                   <div className="font-mono text-[13px] font-bold">{won(o.type === 'extra' ? (o.total || 0) : p.total)}</div>
                 </div>
 

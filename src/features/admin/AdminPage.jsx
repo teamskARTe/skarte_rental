@@ -9,6 +9,7 @@ import { EquipForm } from './EquipForm';
 import { RentalCalendar } from '../rentals/RentalCalendar';
 import { calcPrice, calcPriceFor, priceLabel, won, copyText, formatPhone } from '../../lib/format';
 import { youtubeId } from '../content/WorksSection';
+import { orderRange, rangesOverlap, unitsInOrder, orderWhen } from '../../lib/stock';
 
 export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOrderStatus, rentals, setRentals,
   homeBanner, setHomeBanner, eventBanners, setEventBanners, sets, setSets, bestIds, setBestIds,
@@ -30,9 +31,14 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
   const [orderFilter, setOrderFilter] = useState('all');
-  // 문의 정렬: 'recent'(최신 문의순) | 'rental'(렌탈일 가까운 순) — 브라우저에 기억
-  const [orderSort, setOrderSort] = useState(() => { try { return localStorage.getItem('skeart_order_sort') || 'recent'; } catch (e) { return 'recent'; } });
-  const changeOrderSort = (v) => { setOrderSort(v); try { localStorage.setItem('skeart_order_sort', v); } catch (e) {} };
+  // 문의 정렬: 'recent'(최신 문의순, 기본) | 'rental'(렌탈일순). 화면을 열 때마다 최신순으로 시작합니다.
+  const [orderSort, setOrderSort] = useState('recent');
+  const changeOrderSort = (v) => setOrderSort(v);
+  // 장비 관리: 마우스로 끌어서 순서 바꾸기
+  const [dragGearId, setDragGearId] = useState(null);
+  const [overGearId, setOverGearId] = useState(null);
+  // 세트 관리: 구성 장비 추가 검색
+  const [setPickQ, setSetPickQ] = useState({});   // { 세트id: 검색어 }
   const [userQuery, setUserQuery] = useState('');
 
   // ── 문의 편집 (장비 목록 · 예약 날짜/시간 · 픽업/반납 지점) ──
@@ -54,7 +60,99 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
 
   const patchDraft = (patch) => setODraft(d => ({ ...d, ...patch }));
   const patchDraftItem = (idx, patch) =>
-    setODraft(d => ({ ...d, items: d.items.map((it, i) => i === idx ? { ...it, ...patch } : it) }));
+    setODraft(d => ({ ...d, items: d.items.map((it, i) => {
+      if (i !== idx) return it;
+      const next = { ...it, ...patch };
+      // 수량을 줄이면 고른 장비 번호도 수량에 맞춰 줄입니다
+      const q = parseInt(next.qty) || 0;
+      if (patch.qty !== undefined && q > 0) {
+        if (Array.isArray(next.units) && next.units.length > q) next.units = next.units.slice(0, q);
+        const s = (sets || []).find(x => x.id === next.id);
+        if (s && next.partUnits) {
+          const pu = { ...next.partUnits };
+          (s.parts || []).forEach(p => { const cap = (parseInt(p.qty) || 1) * q; if (Array.isArray(pu[p.id]) && pu[p.id].length > cap) pu[p.id] = pu[p.id].slice(0, cap); });
+          next.partUnits = pu;
+        }
+      }
+      return next;
+    }) }));
+
+  // ── 장비 번호 (같은 장비가 여러 대일 때 몇 번 장비를 내보낼지) ──
+  // 번호는 장비 수량(1~N)만큼 자동으로 나옵니다. 기간이 겹치는 '수락' 문의가 쓰는 번호는 보이되 고를 수 없고,
+  // 그 문의를 '완료'(반납) 처리하면 다시 고를 수 있습니다. 세트 구성 장비도 함께 집계합니다.
+  const gearById = (id) => equipment.find(e => e.id === id);
+  const setById = (id) => (sets || []).find(s => s.id === id);
+  const lockedUnits = (gearId, draft) => {
+    const mine = orderRange(draft);
+    const m = {};
+    orders.forEach(o => {
+      if (o.id === draft.id || (o.status || 'pending') !== 'accepted') return;
+      if (!rangesOverlap(orderRange(o), mine)) return;
+      unitsInOrder(o, gearId).forEach(u => { m[u] = o.refNo || o.id; });
+    });
+    return m;
+  };
+  // 같은 문의의 다른 줄에서 이미 고른 번호
+  const draftUnitsOtherRows = (draft, rowIdx, gearId) =>
+    unitsInOrder({ items: (draft.items || []).filter((_, i) => i !== rowIdx) }, gearId);
+  const toggleUnit = (rowIdx, gearId, n, cap, isPart) => setODraft(d => ({ ...d, items: d.items.map((it, i) => {
+    if (i !== rowIdx) return it;
+    const cur = isPart ? ((it.partUnits || {})[gearId] || []) : (it.units || []);
+    const next = cur.includes(n) ? cur.filter(x => x !== n) : (cur.length >= cap ? cur : [...cur, n].sort((a, b) => a - b));
+    return isPart ? { ...it, partUnits: { ...(it.partUnits || {}), [gearId]: next } } : { ...it, units: next };
+  }) }));
+  const unitChips = (rowIdx, gearId, label, cap, isPart, selected) => {
+    const g = gearById(gearId);
+    const stock = parseInt(g?.stock) || 0;
+    if (stock < 2 || !oDraft) return null;   // 1대뿐인 장비는 번호 선택 없음
+    const locked = lockedUnits(gearId, oDraft);
+    const dup = draftUnitsOtherRows(oDraft, rowIdx, gearId);
+    return (
+      <div key={gearId} className="flex flex-wrap items-center gap-1 pt-1.5">
+        <span className="text-[11px] text-muted mr-0.5">{label ? <>{label} · </> : null}번호</span>
+        {Array.from({ length: stock }, (_, k) => k + 1).map(n => {
+          const on = selected.includes(n);
+          const by = locked[n];
+          const taken = by != null || dup.includes(n);
+          const conflict = on && taken;
+          return (
+            <button key={n} type="button" disabled={!on && taken}
+              onClick={() => toggleUnit(rowIdx, gearId, n, cap, isPart)}
+              title={by != null ? `#${by} 수락 문의에서 사용 중` : dup.includes(n) ? '이 문의의 다른 줄에서 선택됨' : `${n}번 장비`}
+              className={`min-w-[28px] h-7 px-1.5 text-[12px] font-mono border ${conflict ? 'bg-red-600 text-white border-red-600'
+                : on ? 'bg-ink text-bg border-ink'
+                : taken ? 'border-line text-muted/50 line-through cursor-not-allowed bg-[#F1F1F1]'
+                : 'border-line hover:border-ink bg-bg'}`}>
+              {n}
+            </button>
+          );
+        })}
+        <span className={`text-[11px] ml-1 ${selected.length === cap ? 'text-muted' : 'text-amber-600'}`}>{selected.length}/{cap}대 선택</span>
+        {selected.some(n => locked[n] != null) && <span className="text-[11px] text-red-600 ml-1">빨간 번호는 다른 수락 문의와 겹칩니다</span>}
+      </div>
+    );
+  };
+  // 문의 카드(보기 모드)에 표시할 번호 요약
+  const unitsLabel = (it) => {
+    const parts = [];
+    if (Array.isArray(it.units) && it.units.length) parts.push(`${it.units.join(', ')}번`);
+    if (it.partUnits) Object.entries(it.partUnits).forEach(([gid, us]) => {
+      if (Array.isArray(us) && us.length) parts.push(`${gearById(gid)?.name || gid} ${us.join(', ')}번`);
+    });
+    return parts.join(' · ');
+  };
+
+  // ── 세트 구성 장비 ──
+  const normQ = (t) => String(t || '').toLowerCase().replace(/\s+/g, '');
+  const partsSummary = (parts) => parts.map(p => {
+    const g = gearById(p.id); const q = parseInt(p.qty) || 1;
+    return `${g?.name || p.id}${q > 1 ? ` ×${q}` : ''}`;
+  }).join(', ');
+  const partsListPrice = (parts) => parts.reduce((a, p) => a + (parseInt(gearById(p.id)?.price) || 0) * (parseInt(p.qty) || 1), 0);
+  // 구성 장비가 바뀌면 구성품 문구·정가를 자동으로 다시 만듭니다
+  const withParts = (s, parts) => parts.length
+    ? { ...s, parts, items: partsSummary(parts), listPrice: partsListPrice(parts) }
+    : { ...s, parts: [] };
   const removeDraftItem = (idx) =>
     setODraft(d => ({ ...d, items: d.items.filter((_, i) => i !== idx) }));
   // 장비 + 세트를 한 목록으로 (문의 편집의 추가·이름·단가 공용)
@@ -132,6 +230,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
           qty: parseInt(r.qty) || 1,
           days: parseInt(r.days) || 1,
           price: existing?.price != null ? existing.price : (info?.price ?? 0),
+          // 문의에서 고른 장비 번호 유지
+          ...(existing?.units ? { units: existing.units.slice(0, parseInt(r.qty) || 1) } : {}),
+          ...(existing?.partUnits ? { partUnits: existing.partUnits } : {}),
         };
       });
       const items = [...gearItems, ...setItems];
@@ -239,6 +340,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
             memo,
             fromOrder: next.refNo,
             fromOrderId: next.id,
+            ...(Array.isArray(it.units) && it.units.length ? { units: it.units } : {}),
+            ...(it.partUnits ? { partUnits: it.partUnits } : {}),
           }));
         return [...others, ...rebuilt];
       });
@@ -467,6 +570,32 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
     [arr[a], arr[b]] = [arr[b], arr[a]];
     return arr;
   });
+  // 마우스로 끌어 놓기: 끌던 장비를 놓은 장비 자리로 옮깁니다 (아래로 끌면 그 뒤, 위로 끌면 그 앞)
+  const moveGearTo = (fromId, toId) => {
+    if (!fromId || !toId || fromId === toId) return;
+    setEquipment(prev => {
+      const a = prev.findIndex(e => e.id === fromId);
+      const b = prev.findIndex(e => e.id === toId);
+      if (a < 0 || b < 0) return prev;
+      const arr = [...prev];
+      const [moved] = arr.splice(a, 1);
+      const t = arr.findIndex(e => e.id === toId);
+      arr.splice(a < b ? t + 1 : t, 0, moved);
+      return arr;
+    });
+  };
+  // 지금 보이는 장비(카테고리·검색 기준)를 가격 높은순으로 다시 배치. 다른 장비 자리는 그대로
+  const sortVisibleByPrice = () => {
+    if (!confirm(`지금 보이는 장비 ${visibleGear.length}개를 가격 높은순으로 다시 배치할까요?\n홈페이지 장비 목록의 기본 순서도 이 순서로 바뀝니다.`)) return;
+    setEquipment(prev => {
+      const idx = [];
+      prev.forEach((e, i) => { if (gearMatch(e)) idx.push(i); });
+      const sorted = idx.map(i => prev[i]).sort((x, y) => (parseInt(y.price) || 0) - (parseInt(x.price) || 0));
+      const arr = [...prev];
+      idx.forEach((i, k) => { arr[i] = sorted[k]; });
+      return arr;
+    });
+  };
   const resetAll = () => { if (confirm('장비 목록을 기본값으로 초기화할까요? (등록·수정 내역이 사라집니다)')) setEquipment(DEFAULT_EQUIPMENT); };
 
   const totalStock = equipment.reduce((a,e)=>a+e.stock,0);
@@ -516,7 +645,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
         <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line">
           {[
             { k:'총 장비', v:`${equipment.length}종`, to:'gear', cat:'all' },
-            { k:'총 재고', v:`${totalStock}대`, to:'gear', cat:'all' },
+            { k:'총 수량', v:`${totalStock}대`, to:'gear', cat:'all' },
             { k:'문의 건수', v:`${orders.length}건`, to:'order' },
             { k:`당월 수입 (${thisMonthLabel})`, v:won(sumMonth), to:'order' },
             { k:'가입 회원', v:`${users.length}명`, to:'user' },
@@ -597,6 +726,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
             <div className="flex flex-wrap gap-2 w-full md:w-auto">
               <input value={gearQuery} onChange={e => setGearQuery(e.target.value)} placeholder="장비명 검색"
                 className="text-[13px] border border-line focus:border-ink outline-none px-3 py-2 bg-transparent flex-1 md:flex-none md:w-40 min-w-0"/>
+              <button onClick={sortVisibleByPrice} disabled={visibleGear.length < 2}
+                className="text-[13px] tracking-tight border border-line hover:border-ink px-4 py-2 shrink-0 disabled:opacity-40">가격 높은순 정렬</button>
               <button onClick={resetAll} className="text-[13px] tracking-tight border border-line hover:border-ink px-4 py-2 shrink-0">초기화</button>
               <button onClick={startNew} className="text-[13px] tracking-tight bg-ink text-bg px-4 py-2 hover-lift inline-flex items-center gap-2 shrink-0"><Ico.plus className="w-3.5 h-3.5"/> 장비 등록</button>
             </div>
@@ -604,9 +735,19 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
           <div className="border border-line divide-y divide-line">
             {visibleGear.map((e, vi) => (
               <div key={e.id} onClick={() => setViewing(e)}
-                className="flex items-center gap-2 md:gap-4 px-3 md:px-4 py-3 hover:bg-[#F7F7F7] cursor-pointer">
-                {/* 순서 이동 */}
-                <div className="flex flex-col shrink-0">
+                draggable
+                onDragStart={(ev) => { setDragGearId(e.id); ev.dataTransfer.effectAllowed = 'move'; try { ev.dataTransfer.setData('text/plain', e.id); } catch (x) {} }}
+                onDragOver={(ev) => { if (!dragGearId) return; ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; if (overGearId !== e.id) setOverGearId(e.id); }}
+                onDrop={(ev) => { ev.preventDefault(); moveGearTo(dragGearId, e.id); setDragGearId(null); setOverGearId(null); }}
+                onDragEnd={() => { setDragGearId(null); setOverGearId(null); }}
+                className={`flex items-center gap-2 md:gap-4 px-3 md:px-4 py-3 hover:bg-[#F7F7F7] cursor-pointer
+                  ${dragGearId === e.id ? 'opacity-40' : ''}
+                  ${overGearId === e.id && dragGearId && dragGearId !== e.id ? 'bg-[#F0F0F0] outline outline-2 outline-ink -outline-offset-2' : ''}`}>
+                {/* 순서 이동: PC는 손잡이를 잡고 끌기, 휴대폰은 화살표 */}
+                <span className="hidden md:flex shrink-0 text-muted cursor-grab active:cursor-grabbing" title="끌어서 순서 바꾸기" onClick={(ev) => ev.stopPropagation()}>
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>
+                </span>
+                <div className="flex flex-col shrink-0 md:hidden">
                   <button onClick={(ev) => { ev.stopPropagation(); moveGear(e.id, -1); }} disabled={vi===0}
                     className="text-muted hover:text-ink disabled:opacity-20 disabled:cursor-not-allowed leading-none" aria-label="위로">
                     <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 15l6-6 6 6"/></svg>
@@ -622,7 +763,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                   <span className="text-[14px] truncate block underline-grow inline">{e.name}</span>
                   {e.hidden && <span className="ml-1.5 align-middle text-[10px] font-mono border border-line text-muted px-1.5 py-0.5">숨김</span>}
                   <span className="text-[12px] md:text-[13px] text-muted truncate block">{e.sub}</span>
-                  <span className="md:hidden font-mono text-[12px] text-muted mt-0.5 block">{priceLabel(e.price)} · 재고 {e.stock}대</span>
+                  <span className="md:hidden font-mono text-[12px] text-muted mt-0.5 block">{priceLabel(e.price)} · 수량 {e.stock}대</span>
                 </span>
                 <span className="hidden md:block font-mono text-[13px] font-bold w-24 text-right shrink-0">{priceLabel(e.price)}</span>
                 <span className="hidden md:block font-mono text-[12px] text-muted w-12 text-right shrink-0">{e.stock}대</span>
@@ -642,7 +783,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
             )}
           </div>
           {visibleGear.length > 1 && (
-            <p className="text-[12px] text-muted mt-2">↑↓ 화살표로 장비 순서를 바꿀 수 있어요. {gearQuery && '(검색 중에는 검색 결과 안에서만 이동돼요)'}</p>
+            <p className="text-[12px] text-muted mt-2">PC에서는 장비 줄을 마우스로 잡고 원하는 자리에 끌어 놓으면 순서가 바뀌어요. (휴대폰은 ↑↓ 화살표) 바뀐 순서는 위 "저장" 없이 바로 반영됩니다.</p>
           )}
         </div>
       )}
@@ -801,6 +942,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               });
               // 렌탈일순: 전체를 렌탈 시작일 날짜순(이른 날짜가 위)으로 한 방향 정렬.
               // 같은 날은 이른 시간부터, 렌탈일 없는 문의는 맨 뒤.
+              if (orderSort === 'recent') {
+                // 최신 문의순: 접수 시각(없으면 접수일) 최근이 위, 같으면 접수번호 큰 것이 위
+                const at = (o) => String(o.createdAt || o.date || '');
+                list.sort((a, b) => at(b).localeCompare(at(a)) || ((b.refNo || 0) - (a.refNo || 0)));
+              }
               if (orderSort === 'rental') {
                 list.sort((a, b) => {
                   if (!a.startDate || !b.startDate) return (a.startDate ? 0 : 1) - (b.startDate ? 0 : 1);
@@ -867,7 +1013,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                               <span className="text-[11px] font-mono font-bold px-2 py-0.5 bg-red-600 text-white" title="성함 또는 연락처가 블랙리스트 회원과 일치합니다">⚠ 블랙리스트</span>
                             )}
                           </div>
-                          <div className="font-mono text-[12px] text-muted mt-1">접수 {o.date}</div>
+                          <div className="font-mono text-[12px] text-muted mt-1">접수 {orderWhen(o)}</div>
                           {o.type !== 'extra' && (o.startDate || o.returnDate) && (
                             <div className="font-mono text-[12px] text-muted mt-0.5">
                               {o.startDate && <span>렌탈 {o.startDate}{o.startTime ? ` ${o.startTime}` : ''}{o.pickupBranch ? ` · ${branchName(o.pickupBranch)}` : ''}</span>}
@@ -957,8 +1103,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                             <div className="space-y-1.5 mb-2">
                               {(oDraft.items || []).map((it, i) => {
                                 const info = pickInfo(it.id);
+                                const rowQty = parseInt(it.qty) || 1;
+                                const rowSet = setById(it.id);
                                 return (
-                                  <div key={i} className="flex items-center gap-1.5 border border-line bg-bg px-2 py-1.5">
+                                  <div key={i} className="border border-line bg-bg px-2 py-1.5">
+                                  <div className="flex items-center gap-1.5">
                                     <span className="flex-1 min-w-0 text-[13px] truncate">
                                       {it.name || info?.name || it.id}
                                       <span className="font-mono text-[11px] text-muted ml-1.5">{won(itemPrice(it))}/일</span>
@@ -974,6 +1123,12 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                                     <button onClick={() => removeDraftItem(i)} className="text-muted hover:text-ink p-1 shrink-0" aria-label="삭제">
                                       <Ico.trash className="w-3.5 h-3.5"/>
                                     </button>
+                                  </div>
+                                  {/* 장비 번호 선택 (수량이 2대 이상인 장비 · 세트는 구성 장비별) */}
+                                  {rowSet
+                                    ? (rowSet.parts || []).map(p => unitChips(i, p.id, gearById(p.id)?.name || p.id,
+                                        (parseInt(p.qty) || 1) * rowQty, true, (it.partUnits || {})[p.id] || []))
+                                    : unitChips(i, it.id, '', rowQty, false, it.units || [])}
                                   </div>
                                 );
                               })}
@@ -1095,7 +1250,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                               const amt = calcPriceFor(itemPrice(it), parseInt(it.days)||0, o.noPeriodDisc) * (parseInt(it.qty)||0);
                               return (
                                 <div key={i} className="flex items-baseline justify-between gap-2 text-[13px]">
-                                  <span>{it.name || info?.name || it.id} <span className="font-mono text-[12px] text-muted">· {it.days}일 × {it.qty}대</span></span>
+                                  <span>{it.name || info?.name || it.id} <span className="font-mono text-[12px] text-muted">· {it.days}일 × {it.qty}대</span>
+                                    {unitsLabel(it) && <span className="ml-1.5 text-[11px] font-mono border border-ink px-1.5 py-0.5 align-middle">{unitsLabel(it)}</span>}</span>
                                   <span className="font-mono text-[12px] text-muted shrink-0">{won(amt)}</span>
                                 </div>
                               );
@@ -1493,6 +1649,16 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
           <div className="space-y-4">
             {dSets.map((s, i) => {
               const upd = (patch) => setDSets(prev => prev.map((x,idx) => idx===i ? { ...x, ...patch } : x));
+              const parts = Array.isArray(s.parts) ? s.parts : [];
+              const setParts = (next) => setDSets(prev => prev.map((x, idx) => idx === i ? withParts(x, next) : x));
+              const addPart = (gid) => {
+                setParts(parts.some(p => p.id === gid) ? parts.map(p => p.id === gid ? { ...p, qty: (parseInt(p.qty) || 1) + 1 } : p) : [...parts, { id: gid, qty: 1 }]);
+                setSetPickQ(q => ({ ...q, [s.id]: '' }));
+              };
+              const pq = normQ(setPickQ[s.id]);
+              const results = pq ? equipment.filter(g => normQ(g.name).includes(pq)).slice(0, 8) : [];
+              const autoList = partsListPrice(parts);
+              const stale = parts.length > 0 && (autoList !== (parseInt(s.listPrice) || 0) || partsSummary(parts) !== s.items);
               return (
                 <div key={s.id} className="border border-line p-4">
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -1507,15 +1673,76 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                         className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[14px] font-mono bg-transparent"/>
                     </div>
                     <div>
-                      <label className="text-[12px] text-muted block mb-1">정가(취소선)</label>
-                      <input type="number" value={s.listPrice} onChange={e => upd({ listPrice:Math.max(0,parseInt(e.target.value)||0) })}
-                        className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[14px] font-mono bg-transparent"/>
+                      <label className="text-[12px] text-muted block mb-1">
+                        정가(취소선){parts.length > 0 && <span className="ml-1 text-ink">— 구성 장비 정가 합계 자동</span>}
+                      </label>
+                      {parts.length > 0 ? (
+                        <div className="w-full border border-line px-2 py-2 text-[14px] font-mono bg-[#F7F7F7]">
+                          {won(s.listPrice)}
+                          {s.listPrice > 0 && s.price > 0 && s.price < s.listPrice &&
+                            <span className="text-[12px] text-muted ml-2">할인 {Math.round((1 - s.price / s.listPrice) * 100)}%</span>}
+                        </div>
+                      ) : (
+                        <input type="number" value={s.listPrice} onChange={e => upd({ listPrice:Math.max(0,parseInt(e.target.value)||0) })}
+                          className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[14px] font-mono bg-transparent"/>
+                      )}
                     </div>
                   </div>
                   <div className="mb-3">
-                    <label className="text-[12px] text-muted block mb-1">구성품</label>
-                    <textarea value={s.items} onChange={e => upd({ items:e.target.value })} rows={2}
-                      className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent resize-none"/>
+                    <label className="text-[12px] text-muted block mb-1">구성품 <span className="text-muted">— 장비를 검색해서 눌러 담으세요 (장바구니처럼)</span></label>
+                    {parts.length > 0 && (
+                      <div className="border border-line divide-y divide-line mb-2">
+                        {parts.map(p => {
+                          const g = gearById(p.id);
+                          return (
+                            <div key={p.id} className="flex items-center gap-2 px-2 py-1.5 text-[13px]">
+                              <span className={`flex-1 min-w-0 truncate ${g ? '' : 'text-red-600'}`}>
+                                {g ? g.name : `삭제된 장비 (${p.id})`}
+                                {g && <span className="font-mono text-[11px] text-muted ml-1.5">{won(g.price)}/일 · 보유 {g.stock}대</span>}
+                              </span>
+                              <label className="text-[11px] text-muted shrink-0">수량</label>
+                              <input type="number" min="1" max="20" value={p.qty}
+                                onChange={e => setParts(parts.map(x => x.id === p.id ? { ...x, qty: Math.max(1, Math.min(20, parseInt(e.target.value) || 1)) } : x))}
+                                className="w-14 text-[13px] font-mono text-center border border-line focus:border-ink outline-none px-1 py-1 bg-bg"/>
+                              <button onClick={() => setParts(parts.filter(x => x.id !== p.id))} className="text-muted hover:text-ink p-1 shrink-0" aria-label="빼기">
+                                <Ico.trash className="w-3.5 h-3.5"/>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <input value={setPickQ[s.id] || ''} onChange={e => setSetPickQ(q => ({ ...q, [s.id]: e.target.value }))}
+                      placeholder="+ 구성 장비 검색 (예: FX3, 24-70)"
+                      className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent"/>
+                    {pq && (
+                      <div className="border border-t-0 border-line divide-y divide-line">
+                        {results.length === 0 && <div className="px-2 py-2 text-[12px] text-muted">검색 결과가 없습니다.</div>}
+                        {results.map(g => (
+                          <button key={g.id} onClick={() => addPart(g.id)}
+                            className="w-full flex items-center gap-2 px-2 py-1.5 text-left text-[13px] hover:bg-[#F7F7F7]">
+                            <Ico.plus className="w-3.5 h-3.5 text-muted shrink-0"/>
+                            <span className="flex-1 min-w-0 truncate">{g.name}</span>
+                            <span className="font-mono text-[12px] text-muted shrink-0">{won(g.price)}/일</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {parts.length > 0 ? (
+                      <p className="text-[12px] text-muted mt-1.5">홈페이지 표시: {s.items || partsSummary(parts)}</p>
+                    ) : (
+                      <>
+                        <textarea value={s.items} onChange={e => upd({ items:e.target.value })} rows={2}
+                          placeholder="(예전 방식) 구성품을 글로 적기 — 위에서 장비를 담으면 자동으로 바뀝니다"
+                          className="w-full mt-2 border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent resize-none"/>
+                        <p className="text-[12px] text-amber-600 mt-1">구성 장비를 담아 두면 정가가 자동 계산되고, 세트 대여 시 구성 장비 재고·번호도 함께 집계됩니다.</p>
+                      </>
+                    )}
+                    {stale && (
+                      <button onClick={() => setParts(parts)} className="mt-1.5 text-[12px] border border-amber-500 text-amber-700 px-2 py-1">
+                        장비 정가가 바뀌었어요 — 정가·구성품 다시 계산 ({won(autoList)})
+                      </button>
+                    )}
                   </div>
                   <div>
                     <label className="text-[12px] text-muted block mb-1">비고 (선택)</label>
