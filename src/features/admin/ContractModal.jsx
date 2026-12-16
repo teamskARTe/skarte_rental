@@ -29,11 +29,22 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
     return { name: it.name || it.id, price: it.price ?? 0, parts: [] };
   };
 
+  // S/N·관리번호: 문의 수정에서 고른 장비 번호를 자동 기재 (세트는 구성 장비별)
+  const gearShort = (id) => equipment.find(x => x.id === id)?.name || id;
+  const snOf = (it) => {
+    const out = [];
+    if (Array.isArray(it.units) && it.units.length) out.push(it.units.map(n => `#${n}`).join(', '));
+    if (it.partUnits) Object.entries(it.partUnits).forEach(([gid, us]) => {
+      if (Array.isArray(us) && us.length) out.push(`${gearShort(gid)} ${us.map(n => `#${n}`).join(', ')}`);
+    });
+    return out;
+  };
+
   const items = (order.items || []).map((it) => {
     const g = gearInfo(it);
     const days = parseInt(it.days) || 0;
     const qty = parseInt(it.qty) || 0;
-    return { name: g.name, parts: g.parts, days, qty, price: g.price };
+    return { name: g.name, parts: g.parts, days, qty, price: g.price, sn: snOf(it) };
   });
 
   // ── 금액 (접수 연동 · 자동 기입) ──
@@ -55,7 +66,8 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
   const print = () => {
     // PDF 저장 시 파일명이 "(날짜) 000님 계약서"가 되도록 문서 제목을 잠시 바꿉니다.
     const now = new Date();
-    const ds = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,'0')}.${String(now.getDate()).padStart(2,'0')}`;
+    const ds = order.startDate ? order.startDate.replace(/-/g, '.')
+      : `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,'0')}.${String(now.getDate()).padStart(2,'0')}`;
     const prevTitle = document.title;
     document.title = `(${ds}) ${order.name ? `${order.name}님 ` : ''}계약서 #${order.refNo || order.id}`;
     document.body.classList.add('printing');
@@ -87,8 +99,11 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
     </div>
   );
 
+  // 계약서 날짜(계약일·서명일·PDF 파일명)는 출력한 날이 아니라 렌탈일로 기재합니다. 렌탈일이 없으면 오늘.
   const today = new Date();
-  const todayFill = `${today.getFullYear()} . ${String(today.getMonth()+1).padStart(2,'0')} . ${String(today.getDate()).padStart(2,'0')}`;
+  const todayFill = order.startDate
+    ? fmtDT(order.startDate)
+    : `${today.getFullYear()} . ${String(today.getMonth()+1).padStart(2,'0')} . ${String(today.getDate()).padStart(2,'0')}`;
 
   // 장비 표: 항목 + 빈 줄 채움 (최소 15줄 — 양식과 동일)
   const ROWS_MIN = 15;
@@ -143,7 +158,7 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
               <tr>
                 <td className="border border-line bg-[#F4F6F9] text-muted px-2 py-[5px] w-[84px]">접수번호</td>
                 <td className="border border-line px-2 py-[5px] font-mono">#{order.refNo || order.id}</td>
-                <td className="border border-line bg-[#F4F6F9] text-muted px-2 py-[5px] w-[84px]">계약일</td>
+                <td className="border border-line bg-[#F4F6F9] text-muted px-2 py-[5px] w-[84px]">계약일 (렌탈일)</td>
                 <td className="border border-line px-2 py-[5px]"><Fill w="140px" def={todayFill} center/></td>
               </tr>
               <tr>
@@ -198,7 +213,9 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
                       {r.name}
                       <span className="block text-[8.5px] text-muted">{r.days}일 대여</span>
                     </td>
-                    <td className="border border-line px-1 py-1"><Fill w="95%" center/></td>
+                    <td className="border border-line px-1 py-1 text-center font-mono text-[8.5px] leading-tight break-all">
+                      {r.sn.length ? r.sn.map((t, j) => <span key={j} className="block">{t}</span>) : <Fill w="95%" center/>}
+                    </td>
                     <td className="border border-line px-1.5 py-1 text-center font-mono">{r.qty}</td>
                     <td className="border border-line px-1.5 py-1 text-[8.5px] leading-[1.5]">
                       {r.parts.length === 0 ? <span className="text-muted">—</span>

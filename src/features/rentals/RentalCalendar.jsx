@@ -2,12 +2,16 @@ import { useState, useMemo, useEffect } from 'react';
 import { Ico } from '../../components/Ico';
 import { RENTAL_COLORS, colorOf, rentalEndStr, branchName } from '../../data/defaults';
 import { RentalForm } from './RentalForm';
+import { won } from '../../lib/format';
 
 // readOnly     : 편집(추가·삭제·메모수정) 불가
 // hideIdentity : 대여자·장비명·메모를 가림 (손님용 공개 예약현황)
-export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove, onUpdate, filterGearId, readOnly, hideIdentity }) {
+// moneyOf      : (예약 묶음) → 금액 정보 | null  — 위탁 정산 링크에서 날짜 상세에 정상금액·할인률·최종금액 표시
+// onMonthChange: 보고 있는 달이 바뀔 때 { y, m } 알림
+export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove, onUpdate, filterGearId, readOnly, hideIdentity, moneyOf, onMonthChange }) {
   const now = new Date();
   const [cur, setCur] = useState({ y: now.getFullYear(), m: now.getMonth() });
+  useEffect(() => { if (onMonthChange) onMonthChange({ y: cur.y, m: cur.m }); }, [cur.y, cur.m]);
   const [adding, setAdding] = useState(false);
   // 보기 방식: 'bar'(기본 막대) | 'name'(이름만 · 2칸 — 겹친 예약이 많을 때)
   const [view, setView] = useState(() => { try { return localStorage.getItem('skeart_cal_view') || 'bar'; } catch (e) { return 'bar'; } });
@@ -284,7 +288,7 @@ export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove,
               <button onClick={() => setSelected(null)} className="p-1 hover:rotate-90 transition-transform"><Ico.close className="w-5 h-5"/></button>
             </div>
             <div className="px-6 py-5 space-y-3 max-h-[60vh] overflow-y-auto">
-              {selected.items.map(g => (
+              {selected.items.map(g => { const money = moneyOf ? moneyOf(g) : null; return (
                 <div key={g.key} className="border-b border-line pb-3">
                   {/* 예약 묶음 헤더 — 예약자 · 기간 */}
                   <div className="flex items-start justify-between gap-3">
@@ -300,6 +304,16 @@ export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove,
                       <div className="font-mono text-[12px] text-muted mt-0.5">
                         {g.start}{g.startTime ? ` ${g.startTime}` : ''} → {rentalEndStr(g)}{g.endTime ? ` ${g.endTime}` : ''} ({g.days}일)
                       </div>
+                      {moneyOf && (() => {
+                        const mo = money;
+                        if (!mo) return <div className="text-[12px] text-muted mt-1">직접 등록한 예약 · 금액 정보 없음</div>;
+                        return (
+                          <div className="text-[12px] mt-1.5 border border-line bg-[#FAFAFA] px-2 py-1.5 font-mono leading-relaxed">
+                            정상 {won(mo.listSum)} · 할인률 <b>{mo.rate > 0 ? `${mo.rate}%` : '없음'}</b><br/>
+                            최종 <b>{won(mo.total)}</b> <span className="text-muted">(VAT 포함 · 렌탈료 {won(mo.rental)})</span>
+                          </div>
+                        );
+                      })()}
                       {(g.pickupBranch || g.returnBranch) && (
                         <div className="text-[12px] text-muted mt-0.5">
                           <span className="text-ink">픽업</span> {g.pickupBranch ? branchName(g.pickupBranch) : '—'}
@@ -374,7 +388,7 @@ export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove,
                       }}/>
                   )}
                 </div>
-              ))}
+              ); })}
               {selected.items.length === 0 && <div className="text-center text-muted py-6 text-[14px]">예약이 없습니다.</div>}
             </div>
           </div>

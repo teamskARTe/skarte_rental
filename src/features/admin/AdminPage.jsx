@@ -1,15 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Ico } from '../../components/Ico';
 import { ImageInput } from '../../components/ImageInput';
 import { DEFAULT_EQUIPMENT, isAdminUser, roleLabel, ACTIVE_BRANCHES, branchName, addDaysStr, rentalLinkedTo } from '../../data/defaults';
 import { EquipDetailModal } from './EquipDetailModal';
 import { QuoteModal } from './QuoteModal';
 import { ContractModal } from './ContractModal';
+import { ConsignorPanel } from './ConsignorPanel';
 import { EquipForm } from './EquipForm';
 import { RentalCalendar } from '../rentals/RentalCalendar';
 import { calcPrice, calcPriceFor, priceLabel, won, copyText, formatPhone } from '../../lib/format';
 import { youtubeId } from '../content/WorksSection';
-import { orderRange, rangesOverlap, unitsInOrder, orderWhen } from '../../lib/stock';
+import { orderRange, rangesOverlap, unitsInOrder, orderWhen, orderClashes } from '../../lib/stock';
+
+// 장비이슈 종류 (문의 관리 → 장비이슈 메뉴)
+const ISSUE_TYPES = [
+  { id: 'broken', label: '장비 고장' },
+  { id: 'lost',   label: '분실' },
+  { id: 'repair', label: '수리중' },
+];
+const issueLabel = (t) => (ISSUE_TYPES.find(x => x.id === t) || ISSUE_TYPES[2]).label;
+function IssueIcon({ type, className = 'w-4 h-4' }) {
+  if (type === 'repair') return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>
+    </svg>
+  );
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/>
+    </svg>
+  );
+}
 
 export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOrderStatus, rentals, setRentals,
   homeBanner, setHomeBanner, eventBanners, setEventBanners, sets, setSets, bestIds, setBestIds,
@@ -26,12 +47,15 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const [gearCat, setGearCat] = useState('all');
   const [gearQuery, setGearQuery] = useState('');
   const [orderQuery, setOrderQuery] = useState('');
-  const [historyOpen, setHistoryOpen] = useState(null); // 문의 관리: 이름을 눌러 이전 계약내역을 펼친 문의 id
+  const [historyOpen, setHistoryOpen] = useState(null);
+  // 장비이슈: 필터 메뉴 열림 / 이슈 표시 메뉴를 연 문의 id
+  const [issueMenu, setIssueMenu] = useState(false);
+  const [issuePickFor, setIssuePickFor] = useState(null); // 문의 관리: 이름을 눌러 이전 계약내역을 펼친 문의 id
   // 문의 관리 기간 필터 (렌탈 기간이 이 범위와 겹치는 문의만)
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
   const [orderFilter, setOrderFilter] = useState('all');
-  // 문의 정렬: 'recent'(최신 문의순, 기본) | 'rental'(렌탈일순). 화면을 열 때마다 최신순으로 시작합니다.
+  // 문의 정렬: 'recent'(최신 문의순, 기본) | 'rental'(렌탈일 빠른순) | 'rentalDesc'(렌탈일 늦은순). 화면을 열 때마다 최신순으로 시작합니다.
   const [orderSort, setOrderSort] = useState('recent');
   const changeOrderSort = (v) => setOrderSort(v);
   // 장비 관리: 마우스로 끌어서 순서 바꾸기
@@ -82,6 +106,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   // 그 문의를 '완료'(반납) 처리하면 다시 고를 수 있습니다. 세트 구성 장비도 함께 집계합니다.
   const gearById = (id) => equipment.find(e => e.id === id);
   const setById = (id) => (sets || []).find(s => s.id === id);
+  // 충돌·위험 판정 (대기·수락 문의의 색깔 단추와 원인 날짜 색)
+  const clashes = useMemo(() => orderClashes({ orders, rentals, equipment, sets }), [orders, rentals, equipment, sets]);
   const lockedUnits = (gearId, draft) => {
     const mine = orderRange(draft);
     const m = {};
@@ -697,6 +723,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               )}
             </div>
 
+            {/* 위탁자별 정산 링크 (위탁자 장비가 든 예약만 · 위탁 몫 금액) */}
+            <ConsignorPanel equipment={equipment}/>
+
             <RentalCalendar
               rentals={rentals} equipment={equipment} sets={sets}
               onAdd={addRentals} onRemove={removeRental} onUpdate={updateRentals}/>
@@ -886,17 +915,50 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
             </div>
 
             <div className="flex flex-wrap gap-2 justify-between items-center mb-4">
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {[['all','전체'],['pending','대기'],['accepted','수락'],['rejected','거절'],['modified','수정'],['completed','완료']].map(([k,label]) => (
                   <button key={k} onClick={() => setOrderFilter(k)}
                     className={`text-[12px] px-3 py-1.5 border ${orderFilter===k ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink'}`}>
                     {label}{k!=='all' && ` · ${orders.filter(o => (o.status||'pending')===k).length}`}
                   </button>
                 ))}
+                {/* 장비이슈: 장비 고장 · 분실 · 수리중으로 표시한 문의만 따로 (상태와 상관없이) */}
+                <div className="relative">
+                  <button onClick={() => setIssueMenu(v => !v)}
+                    className={`text-[12px] px-3 py-1.5 border inline-flex items-center gap-1.5 ${orderFilter.startsWith('issue') || issueMenu ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink'}`}>
+                    장비이슈{orderFilter.startsWith('issue:') ? ` · ${issueLabel(orderFilter.slice(6))}` : ` · ${orders.filter(o => o.issue).length}`}
+                    <svg className={`w-3 h-3 transition-transform ${issueMenu ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
+                  {issueMenu && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setIssueMenu(false)}/>
+                      <div className="absolute left-0 top-full mt-2 z-40 w-[230px] bg-bg border border-line rounded-xl shadow-lg">
+                        <div className="flex items-center justify-between px-4 py-3 border-b border-line">
+                          <span className="text-[14px] font-bold">장비이슈</span>
+                          <button onClick={() => setIssueMenu(false)} aria-label="닫기" className="p-1 text-muted hover:text-ink"><Ico.close className="w-4 h-4"/></button>
+                        </div>
+                        <div className="p-2">
+                          {[{ id: '', label: '전체 이슈' }, ...ISSUE_TYPES].map(t => {
+                            const k = t.id ? `issue:${t.id}` : 'issue';
+                            const n = orders.filter(o => o.issue && (!t.id || (o.issue.type || 'repair') === t.id)).length;
+                            return (
+                              <button key={k} onClick={() => { setOrderFilter(k); setIssueMenu(false); }}
+                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] text-left ${orderFilter === k ? 'bg-[#F1F1F1] font-bold' : 'hover:bg-[#F6F6F6]'}`}>
+                                {t.id ? <IssueIcon type={t.id}/> : <span className="w-4"/>}
+                                <span className="flex-1">{t.label}</span>
+                                <span className="font-mono text-[11px] text-muted">{n}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <div className="inline-flex border border-line shrink-0">
-                  {[['recent', '최신 문의순'], ['rental', '렌탈일순']].map(([v, label]) => (
+                  {[['recent', '최신 문의순'], ['rental', '렌탈일 빠른순 ↑'], ['rentalDesc', '렌탈일 최신순 ↓']].map(([v, label]) => (
                     <button key={v} onClick={() => changeOrderSort(v)}
                       className={`text-[12px] px-3 py-2 ${orderSort === v ? 'bg-ink text-bg' : 'hover:bg-[#F4F4F4]'}`}>{label}</button>
                   ))}
@@ -924,7 +986,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               const qDigits = normPhone(q);
               const list = orders.slice().reverse().filter(o => {
                 const st = o.status || 'pending';
-                if (orderFilter !== 'all' && st !== orderFilter) return false;
+                if (orderFilter === 'issue') { if (!o.issue) return false; }
+                else if (orderFilter.startsWith('issue:')) { if (!o.issue || (o.issue.type || 'repair') !== orderFilter.slice(6)) return false; }
+                else if (orderFilter !== 'all' && st !== orderFilter) return false;
                 if (rangeFrom || rangeTo) {
                   if (!o.startDate) return false;
                   const s0 = o.startDate, e0 = o.returnDate || o.startDate;
@@ -947,11 +1011,14 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                 const at = (o) => String(o.createdAt || o.date || '');
                 list.sort((a, b) => at(b).localeCompare(at(a)) || ((b.refNo || 0) - (a.refNo || 0)));
               }
-              if (orderSort === 'rental') {
+              // 렌탈일순: 빠른순(이른 날짜가 위) / 최신순(늦은 날짜가 위). 렌탈일 없는 문의는 어느 쪽이든 맨 뒤.
+              const byRental = orderSort === 'rental' || orderSort === 'rentalDesc';
+              if (byRental) {
+                const dir = orderSort === 'rentalDesc' ? -1 : 1;
                 list.sort((a, b) => {
                   if (!a.startDate || !b.startDate) return (a.startDate ? 0 : 1) - (b.startDate ? 0 : 1);
-                  return a.startDate.localeCompare(b.startDate)
-                    || String(a.startTime || '').localeCompare(String(b.startTime || ''));
+                  return dir * (a.startDate.localeCompare(b.startDate)
+                    || String(a.startTime || '').localeCompare(String(b.startTime || '')));
                 });
               }
               if (list.length === 0) return <div className="border border-line py-16 text-center text-muted text-[14px]">해당하는 문의가 없습니다.</div>;
@@ -977,12 +1044,14 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                   {list.flatMap((o, idx) => {
                     // 렌탈일순: 렌탈일 없는 문의가 시작되는 곳에만 구분 제목
                     let head = null;
-                    if (orderSort === 'rental' && !o.startDate && (idx === 0 || list[idx - 1].startDate)) {
+                    if (byRental && !o.startDate && (idx === 0 || list[idx - 1].startDate)) {
                       head = (
                         <div key="sec-nodate" className={`font-mono text-[12px] font-bold text-ink border-b-2 border-ink pb-1 ${idx ? 'pt-4' : ''}`}>렌탈일 없음</div>
                       );
                     }
                     const st = o.status || 'pending';
+                    const clash = clashes.get(o.id);
+                    const sideCls = (lvl) => lvl === 'conflict' ? 'text-red-600 font-bold' : lvl === 'risk' ? 'text-orange-500 font-bold' : '';
                     // 헤더 금액도 할인 반영된 재계산 값으로 표시
                     const headTotal = o.type === 'extra' ? (o.total || 0) : orderPrice(o).total;
                     return [head, (
@@ -990,6 +1059,10 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                       <div className="flex items-start justify-between gap-3 mb-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
+                            {clash && (
+                              <span title={clash.level === 'conflict' ? '충돌' : '위험'}
+                                className={`inline-block w-3 h-3 rounded-full shrink-0 ${clash.level === 'conflict' ? 'bg-red-600' : 'bg-orange-500'}`}/>
+                            )}
                             <span className="font-display text-lg font-bold">#{o.refNo || o.id}{o.name ? '-' : ''}</span>
                             {o.name && (
                               <button type="button" onClick={() => setHistoryOpen(h => h === o.id ? null : o.id)}
@@ -1009,6 +1082,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                             })()}
                             <span className={`text-[11px] font-mono px-2 py-0.5 ${stBadge(st)}`}>{stLabel(st)}</span>
                             <span className="text-[11px] font-mono px-2 py-0.5 border border-line text-muted">{o.type==='extra' ? '추가장비' : '대여'}</span>
+                            {o.issue && (
+                              <span className={`text-[11px] font-bold px-2 py-0.5 inline-flex items-center gap-1 text-white ${(o.issue.type || 'repair') === 'repair' ? 'bg-amber-500' : 'bg-red-700'}`}>
+                                <IssueIcon type={o.issue.type || 'repair'} className="w-3 h-3"/>{issueLabel(o.issue.type || 'repair')}
+                              </span>
+                            )}
                             {blackMatch(o) && (
                               <span className="text-[11px] font-mono font-bold px-2 py-0.5 bg-red-600 text-white" title="성함 또는 연락처가 블랙리스트 회원과 일치합니다">⚠ 블랙리스트</span>
                             )}
@@ -1016,9 +1094,21 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                           <div className="font-mono text-[12px] text-muted mt-1">접수 {orderWhen(o)}</div>
                           {o.type !== 'extra' && (o.startDate || o.returnDate) && (
                             <div className="font-mono text-[12px] text-muted mt-0.5">
-                              {o.startDate && <span>렌탈 {o.startDate}{o.startTime ? ` ${o.startTime}` : ''}{o.pickupBranch ? ` · ${branchName(o.pickupBranch)}` : ''}</span>}
+                              {o.startDate && <span>렌탈 <span className={sideCls(clash?.start)}>{o.startDate}{o.startTime ? ` ${o.startTime}` : ''}</span>{o.pickupBranch ? ` · ${branchName(o.pickupBranch)}` : ''}</span>}
                               {o.startDate && o.returnDate && <span className="mx-1.5">→</span>}
-                              {o.returnDate && <span>반납 {o.returnDate}{o.returnTime ? ` ${o.returnTime}` : ''}{o.returnBranch ? ` · ${branchName(o.returnBranch)}` : ''}</span>}
+                              {o.returnDate && <span><span className={sideCls(clash?.end)}>반납 {o.returnDate}{o.returnTime ? ` ${o.returnTime}` : ''}</span>{o.returnBranch ? ` · ${branchName(o.returnBranch)}` : ''}</span>}
+                            </div>
+                          )}
+                          {clash && (
+                            <div className="text-[11.5px] mt-1 leading-snug">
+                              {clash.reasons.map((r, k) => (
+                                <div key={k} className={r.lvl === 'conflict' ? 'text-red-600' : 'text-orange-600'}>{r.lvl === 'conflict' ? '● 충돌' : '● 위험'} · {r.text}</div>
+                              ))}
+                            </div>
+                          )}
+                          {o.issue && (
+                            <div className="text-[12px] mt-1 text-amber-700 bg-amber-50 border border-amber-300 px-2 py-1 inline-block">
+                              {issueLabel(o.issue.type || 'repair')}{o.issue.note ? ` — ${o.issue.note}` : ''}
                             </div>
                           )}
                         </div>
@@ -1278,12 +1368,12 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                       )}
 
                       {/* 액션 */}
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-line">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
                         <span className="text-[12px] text-muted">
                           {st==='pending' ? '카톡으로 받은 성함·연락처를 확인 후 처리하세요' :
                            st==='accepted' && o.type==='cart' ? '예약 일정에 등록됨' : ''}
                         </span>
-                        <div className="flex gap-2 shrink-0">
+                        <div className="flex flex-wrap justify-end gap-2">
                           {o.type !== 'extra' && (
                             <button onClick={() => setQuoteOrder(o)}
                               className="text-[12px] border border-ink px-3 py-1.5 hover-lift">견적서</button>
@@ -1311,6 +1401,40 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                           {st !== 'pending' && (
                             <button onClick={() => updateOrderStatus(o.id, 'pending')}
                               className="text-[12px] border border-line hover:border-ink px-3 py-1.5 text-muted">대기로</button>
+                          )}
+                          {o.type !== 'extra' && (
+                            <div className="relative">
+                              <button onClick={() => setIssuePickFor(v => v === o.id ? null : o.id)}
+                                title="장비 고장 · 분실 · 수리중으로 표시 (장비이슈 메뉴에 모아 보기)"
+                                className={`text-[12px] px-3 py-1.5 border ${o.issue ? 'bg-ink text-bg border-ink' : 'border-line hover:border-ink'}`}>
+                                장비이슈
+                              </button>
+                              {issuePickFor === o.id && (
+                                <>
+                                  <div className="fixed inset-0 z-30" onClick={() => setIssuePickFor(null)}/>
+                                  <div className="absolute right-0 bottom-full mb-2 z-40 w-[200px] bg-bg border border-line rounded-xl shadow-lg p-2">
+                                    {ISSUE_TYPES.map(t => (
+                                      <button key={t.id} onClick={() => {
+                                          setIssuePickFor(null);
+                                          const note = prompt(`${t.label} — 내용을 적어 주세요 (예: FX3 2번 렌즈 마운트)`, o.issue?.note || '');
+                                          if (note === null) return;
+                                          setOrders(prev => prev.map(x => x.id === o.id ? { ...x, issue: { type: t.id, note: note.trim(), at: new Date().toISOString() } } : x));
+                                        }}
+                                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-left ${(o.issue?.type || (o.issue ? 'repair' : '')) === t.id ? 'bg-[#F1F1F1] font-bold' : 'hover:bg-[#F6F6F6]'}`}>
+                                        <IssueIcon type={t.id}/>{t.label}
+                                      </button>
+                                    ))}
+                                    {o.issue && (
+                                      <button onClick={() => {
+                                          setIssuePickFor(null);
+                                          setOrders(prev => prev.map(x => { if (x.id !== o.id) return x; const { issue, ...rest } = x; return rest; }));
+                                        }}
+                                        className="w-full mt-1 border-t border-line px-3 py-2 text-[12px] text-muted hover:text-ink text-left">표시 해제</button>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
                           )}
                           <button onClick={() => {
                               if (!confirm(`문의 #${o.refNo||o.id}을(를) 삭제할까요?\n캘린더에 등록된 예약 일정도 함께 삭제됩니다.`)) return;
