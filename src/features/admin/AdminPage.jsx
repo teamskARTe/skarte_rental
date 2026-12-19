@@ -5,7 +5,7 @@ import { DEFAULT_EQUIPMENT, isAdminUser, roleLabel, ACTIVE_BRANCHES, branchName,
 import { EquipDetailModal } from './EquipDetailModal';
 import { QuoteModal } from './QuoteModal';
 import { ContractModal } from './ContractModal';
-import { ConsignorPanel } from './ConsignorPanel';
+import { SettleLinkPanel } from './SettleLinkPanel';
 import { EquipForm } from './EquipForm';
 import { RentalCalendar } from '../rentals/RentalCalendar';
 import { calcPrice, calcPriceFor, priceLabel, won, copyText, formatPhone } from '../../lib/format';
@@ -723,8 +723,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               )}
             </div>
 
-            {/* 위탁자별 정산 링크 (위탁자 장비가 든 예약만 · 위탁 몫 금액) */}
-            <ConsignorPanel equipment={equipment}/>
+            {/* 정산용 캘린더 링크 (공유 캘린더 + 장비 번호·금액·할인률) */}
+            <SettleLinkPanel/>
 
             <RentalCalendar
               rentals={rentals} equipment={equipment} sets={sets}

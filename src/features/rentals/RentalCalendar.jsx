@@ -6,7 +6,7 @@ import { won } from '../../lib/format';
 
 // readOnly     : 편집(추가·삭제·메모수정) 불가
 // hideIdentity : 대여자·장비명·메모를 가림 (손님용 공개 예약현황)
-// moneyOf      : (예약 묶음) → 금액 정보 | null  — 위탁 정산 링크에서 날짜 상세에 정상금액·할인률·최종금액 표시
+// moneyOf      : (예약 묶음) → 금액 정보 | null  — 정산용 링크에서 날짜 상세에 정상금액·할인률·최종금액 표시
 // onMonthChange: 보고 있는 달이 바뀔 때 { y, m } 알림
 export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove, onUpdate, filterGearId, readOnly, hideIdentity, moneyOf, onMonthChange }) {
   const now = new Date();
@@ -340,6 +340,10 @@ export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove,
                         <span className="min-w-0 truncate">
                           {hideIdentity ? '예약된 장비' : gearName(r.gearId)}
                           <span className="font-mono text-[12px] text-muted ml-1.5">×{r.qty}</span>
+                          {/* 정산용 링크: 장비 번호(호기) */}
+                          {moneyOf && Array.isArray(r.units) && r.units.length > 0 && (
+                            <span className="font-mono text-[12px] font-bold ml-1.5">{r.units.map(n => `#${n}`).join(', ')}</span>
+                          )}
                         </span>
                         {!readOnly && (
                           <button onClick={() => {
