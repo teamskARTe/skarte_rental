@@ -147,13 +147,16 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               title={by != null ? `#${by} 수락 문의에서 사용 중` : dup.includes(n) ? '이 문의의 다른 줄에서 선택됨' : `${n}번 장비`}
               className={`min-w-[28px] h-7 px-1.5 text-[12px] font-mono border ${conflict ? 'bg-red-600 text-white border-red-600'
                 : on ? 'bg-ink text-bg border-ink'
-                : taken ? 'border-line text-muted/50 line-through cursor-not-allowed bg-[#F1F1F1]'
+                : taken ? 'border-dashed border-[#BDBDBD] text-[#9A9A9A] cursor-not-allowed bg-[#EDEDED]'
                 : 'border-line hover:border-ink bg-bg'}`}>
               {n}
             </button>
           );
         })}
         <span className={`text-[11px] ml-1 ${selected.length === cap ? 'text-muted' : 'text-amber-600'}`}>{selected.length}/{cap}대 선택</span>
+        {Array.from({ length: stock }, (_, k) => k + 1).some(n => !selected.includes(n) && (locked[n] != null || dup.includes(n))) && (
+          <span className="text-[11px] text-muted ml-1">· 회색 번호는 같은 기간 다른 예약이 사용 중</span>
+        )}
         {selected.some(n => locked[n] != null) && <span className="text-[11px] text-red-600 ml-1">빨간 번호는 다른 수락 문의와 겹칩니다</span>}
       </div>
     );
@@ -728,7 +731,8 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
 
             <RentalCalendar
               rentals={rentals} equipment={equipment} sets={sets}
-              onAdd={addRentals} onRemove={removeRental} onUpdate={updateRentals}/>
+              onAdd={addRentals} onRemove={removeRental} onUpdate={updateRentals}
+              onOpenOrder={(ref) => { setTab('order'); setOrderFilter('all'); setRangeFrom(''); setRangeTo(''); setOrderQuery('#' + ref); window.scrollTo({ top: 0 }); }}/>
           </div>
         </div>
       )}

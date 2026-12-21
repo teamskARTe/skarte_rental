@@ -8,7 +8,7 @@ import { won } from '../../lib/format';
 // hideIdentity : 대여자·장비명·메모를 가림 (손님용 공개 예약현황)
 // moneyOf      : (예약 묶음) → 금액 정보 | null  — 정산용 링크에서 날짜 상세에 정상금액·할인률·최종금액 표시
 // onMonthChange: 보고 있는 달이 바뀔 때 { y, m } 알림
-export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove, onUpdate, filterGearId, readOnly, hideIdentity, moneyOf, onMonthChange }) {
+export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove, onUpdate, filterGearId, readOnly, hideIdentity, moneyOf, onMonthChange, onOpenOrder }) {
   const now = new Date();
   const [cur, setCur] = useState({ y: now.getFullYear(), m: now.getMonth() });
   useEffect(() => { if (onMonthChange) onMonthChange({ y: cur.y, m: cur.m }); }, [cur.y, cur.m]);
@@ -294,11 +294,22 @@ export function RentalCalendar({ rentals, equipment, sets = [], onAdd, onRemove,
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="font-display text-lg leading-tight">
-                        {hideIdentity ? '예약됨' : g.renter}
-                        {/* 문의에서 온 예약이면 접수번호 표시 */}
-                        {!hideIdentity && [...new Set(g.items.map(x => x.fromOrder).filter(n => n != null))].map(n => (
-                          <span key={n} className="font-mono text-[13px] font-bold text-ink ml-2">#{n}</span>
-                        ))}
+                        {(() => {
+                          // 문의에서 온 예약이면 접수번호 표시. 관리자 대시보드에서는 누르면 그 문의로 이동합니다.
+                          const refs = hideIdentity ? [] : [...new Set(g.items.map(x => x.fromOrder).filter(n => n != null))];
+                          if (onOpenOrder && refs.length) return (
+                            <button type="button" onClick={() => { setSelected(null); onOpenOrder(refs[0]); }}
+                              title="이 문의로 이동" className="text-left underline decoration-1 underline-offset-4 hover:opacity-60">
+                              {g.renter}
+                              {refs.map(n => <span key={n} className="font-mono text-[13px] font-bold text-ink ml-2">#{n}</span>)}
+                              <span className="font-mono text-[12px] ml-1.5">→</span>
+                            </button>
+                          );
+                          return <>
+                            {hideIdentity ? '예약됨' : g.renter}
+                            {refs.map(n => <span key={n} className="font-mono text-[13px] font-bold text-ink ml-2">#{n}</span>)}
+                          </>;
+                        })()}
                         <span className="font-mono text-[13px] text-muted ml-2">장비 {g.items.length}종 · 총 {totalQty(g)}대</span>
                       </div>
                       <div className="font-mono text-[12px] text-muted mt-0.5">

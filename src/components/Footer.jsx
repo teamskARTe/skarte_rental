@@ -63,10 +63,16 @@ export function Footer({ setPage }) {
           <p className="text-[13px] text-bg/45 mt-5 leading-relaxed max-w-xs">
             예약금(10만원) 입금 확인 시점에 예약이 확정됩니다. 정상 렌탈·반납 시 예약금은 전액 환불됩니다.
           </p>
-          <button onClick={() => openKakao('대여 문의드립니다.')}
-            className="mt-5 bg-kakao text-ink px-5 py-3 text-[13px] inline-flex items-center gap-2 hover-lift">
-            <Ico.chat className="w-4 h-4"/> 카카오톡 문의
-          </button>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button onClick={() => openKakao('대여 문의드립니다.')}
+              className="bg-kakao text-ink px-5 py-3 text-[13px] inline-flex items-center gap-2 hover-lift">
+              <Ico.chat className="w-4 h-4"/> 카카오톡 문의
+            </button>
+            <a href={`https://instagram.com/${COMPANY.instagram}`} target="_blank" rel="noopener noreferrer"
+              className="border border-bg/40 text-bg px-5 py-3 text-[13px] inline-flex items-center gap-2 hover-lift">
+              <Ico.insta className="w-4 h-4"/> 인스타그램
+            </a>
+          </div>
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useContext } from 'react';
 import { Ico } from '../../components/Ico';
 import { SiteCtx } from '../../context';
 import { openKakao } from '../../lib/format';
+import { COMPANY } from '../../data/defaults';
 
 export function Hero({ setPage, setCategory }) {
   const { homeBanner } = useContext(SiteCtx);
@@ -87,6 +88,10 @@ export function Hero({ setPage, setCategory }) {
               className="border border-ink px-5 py-3 text-[13px] inline-flex items-center gap-2 hover-lift">
               <Ico.chat className="w-3.5 h-3.5"/> 바로 문의
             </button>
+            <a href={`https://instagram.com/${COMPANY.instagram}`} target="_blank" rel="noopener noreferrer"
+              className="border border-ink px-5 py-3 text-[13px] inline-flex items-center gap-2 hover-lift">
+              <Ico.insta className="w-3.5 h-3.5"/> 인스타그램
+            </a>
           </div>
         </div>
       </div>
