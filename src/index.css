@@ -81,4 +81,11 @@
     /* 아무것도 입력하지 않은 빈칸은 밑줄·안내 문구 없이 깨끗하게 인쇄 */
     body.printing .quote-doc .fill-empty { border-color: transparent !important; }
     body.printing .quote-doc input::placeholder { color: transparent !important; }
+    /* 영문 계약서: 쪽 나눔 · 수정 가능한 영어 줄 표시 제거 */
+    body.printing .quote-doc .page-break { break-before: page; page-break-before: always; border: 0 !important; margin: 0 !important; padding: 0 !important; height: 0; }
+    body.printing .quote-doc .en-edit { outline: none !important; background: none !important; }
   }
+  /* 화면: 쪽 경계는 점선, 영어 줄은 마우스를 올리면 고칠 수 있다는 표시 */
+  .quote-doc .page-break { border-top: 1px dashed #C8C8C8; margin: 18px -8px 14px; }
+  .quote-doc .en-edit { outline: none; border-radius: 2px; }
+  .quote-doc .en-edit:hover, .quote-doc .en-edit:focus { outline: 1px dashed #9AA3AF; background: #F7F9FC; }

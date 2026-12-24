@@ -1,13 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { branchName } from '../../data/defaults';
 import { calcPriceFor, won } from '../../lib/format';
+import { ContractDocEn } from './ContractDocEn';
 
 // 접수(order)를 기반으로 장비대여계약서(skARTe 양식)를 만듭니다.
 // 고객 정보·장비 목록·일시·지점·금액(정상/할인/최종)은 접수에서 자동 연동되고,
 // 담당자·가방 수·결제방식·서명 등 현장 기재 항목은 저장되지 않는 입력칸으로 두어
 // 화면에서 채운 뒤 바로 인쇄합니다. (민감정보 DB 미저장)
 export function ContractModal({ order, equipment, sets = [], onClose }) {
+  const [lang, setLang] = useState('ko'); // 'ko' 국문 · 'en' 외국인 고객용 한·영 계약서
   useEffect(() => {
     const esc = (e) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', esc);
@@ -69,7 +71,7 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
     const ds = order.startDate ? order.startDate.replace(/-/g, '.')
       : `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,'0')}.${String(now.getDate()).padStart(2,'0')}`;
     const prevTitle = document.title;
-    document.title = `(${ds}) ${order.name ? `${order.name}님 ` : ''}계약서 #${order.refNo || order.id}`;
+    document.title = `(${ds}) ${order.name ? `${order.name}님 ` : ''}${lang === 'en' ? '영문 ' : ''}계약서 #${order.refNo || order.id}`;
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); document.title = prevTitle; window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);
@@ -126,7 +128,15 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
       <div onClick={e => e.stopPropagation()} className="w-full md:max-w-[900px] my-0 md:my-4">
         {/* 툴바 (인쇄 제외) */}
         <div className="no-print flex items-center justify-between gap-3 bg-ink text-bg px-5 py-3 sticky top-0 z-10">
-          <span className="text-[14px] font-bold">계약서 · #{order.refNo || order.id}</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-[14px] font-bold whitespace-nowrap">계약서 · #{order.refNo || order.id}</span>
+            <div className="flex border border-bg/40 text-[12px]">
+              {[['ko', '국문'], ['en', '영문 (외국인)']].map(([k, label]) => (
+                <button key={k} onClick={() => setLang(k)}
+                  className={`px-3 py-1.5 whitespace-nowrap ${lang === k ? 'bg-bg text-ink font-bold' : 'text-bg/80 hover:text-bg'}`}>{label}</button>
+              ))}
+            </div>
+          </div>
           <div className="flex items-center gap-2">
             <button onClick={print} className="bg-bg text-ink px-4 py-2 text-[13px] hover-lift">인쇄 / PDF 저장</button>
             <button onClick={onClose} className="border border-bg/40 px-3 py-2 text-[13px]">닫기</button>
@@ -134,9 +144,14 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
         </div>
         <div className="no-print bg-[#FFF7E6] text-[12px] text-ink/70 px-5 py-2 border-b border-line">
           ⚠️ 담당자·결제방식·서명 등 직접 입력한 값은 <b>저장되지 않습니다</b>. 이 화면에서 입력 후 바로 인쇄해 주세요. 금액·일시·지점은 접수 내용에서 자동 기입됩니다.
+          {lang === 'en' && <span className="block mt-0.5">장비명·구성품의 <b>영어 줄은 자동 번역</b>입니다. 어색하면 글자를 클릭해 고친 뒤 인쇄하세요. 국문/영문을 바꾸면 입력한 값은 지워집니다.</span>}
         </div>
 
-        {/* 문서 */}
+        {lang === 'en' ? (
+          <ContractDocEn order={order} items={items} todayFill={todayFill} fmtDT={fmtDT} Fill={Fill}
+            money={{ listSum, total, vat, discountTotal, periodSaved, couponSaved, extraSaved }}/>
+        ) : (
+        /* 국문 문서 */
         <div className="quote-doc bg-white text-ink px-6 md:px-9 py-7 text-[11px] leading-snug">
           {/* 헤더 */}
           <div className="flex items-start justify-between pb-2.5 border-b-2 border-ink mb-3">
@@ -325,11 +340,25 @@ export function ContractModal({ order, equipment, sets = [], onClose }) {
             </div>
           </div>
 
+          {/* 위치정보 이용 동의 (06번 조항) */}
+          <div className="font-bold text-[12px] mb-1 mt-3">위치정보 이용 동의</div>
+          <div className="border border-line">
+            <div className="px-3 py-2.5 border-b border-line flex items-center gap-3">
+              <div className="flex-1 min-w-0 leading-relaxed">본인은 06번에서 정한 경우에 한하여 장비의 위치정보가 수집·이용되는 데 동의합니다.</div>
+              <label className="inline-flex items-center gap-1 whitespace-nowrap font-bold"><input type="checkbox" className="w-3 h-3"/>동의합니다</label>
+            </div>
+            <div className="px-3 py-2.5 flex flex-wrap items-center justify-center gap-x-10 gap-y-2">
+              <span>성명 <Fill w="150px"/></span>
+              <span>서명 <Fill w="150px"/></span>
+            </div>
+          </div>
+
           <div className="mt-4 pt-2 border-t border-line flex items-center justify-between font-mono text-[8.5px] text-muted">
             <span className="font-bold text-ink">skARTe RENTAL</span>
             <span>CAMERA · LENS · LIGHTING · AUDIO · GRIP</span>
           </div>
         </div>
+        )}
       </div>
     </div>,
     document.body
