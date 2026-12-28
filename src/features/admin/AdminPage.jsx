@@ -63,6 +63,9 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const [overGearId, setOverGearId] = useState(null);
   // 세트 관리: 구성 장비 추가 검색
   const [setPickQ, setSetPickQ] = useState({});   // { 세트id: 검색어 }
+  // 세트 순서·구성품 순서 끌어서 이동: { type:'set'|'part', sid, i } / 놓을 위치 표시용 키
+  const [setDrag, setSetDrag] = useState(null);
+  const [setOver, setSetOver] = useState(null);
   const [userQuery, setUserQuery] = useState('');
 
   // ── 문의 편집 (장비 목록 · 예약 날짜/시간 · 픽업/반납 지점) ──
@@ -182,6 +185,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
   const withParts = (s, parts) => parts.length
     ? { ...s, parts, items: partsSummary(parts), listPrice: partsListPrice(parts) }
     : { ...s, parts: [] };
+  // 배열 안에서 from번째를 to번째 자리로 옮기기 (세트·구성품 순서 변경)
+  const moveIdx = (arr, from, to) => {
+    if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return arr;
+    const a = [...arr]; const [m] = a.splice(from, 1); a.splice(to, 0, m); return a;
+  };
   const removeDraftItem = (idx) =>
     setODraft(d => ({ ...d, items: d.items.filter((_, i) => i !== idx) }));
   // 장비 + 세트를 한 목록으로 (문의 편집의 추가·이름·단가 공용)
@@ -487,6 +495,11 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
     });
     return m;
   })();
+  // 신규 문의: 같은 성함 + 같은 연락처로 '완료'된 문의가 하나도 없으면 신규 고객으로 봅니다.
+  const doneKeys = useMemo(() => new Set(orders
+    .filter(o => !o.deleted && o.status === 'completed')
+    .map(o => String(o.name || '').trim() + '|' + normPhone(o.contact))), [orders]);
+  const isNewOrder = (o) => o.type !== 'extra' && !doneKeys.has(String(o.name || '').trim() + '|' + normPhone(o.contact));
   const stLabelOf = (st) => st==='accepted' ? '수락' : st==='rejected' ? '거절' : st==='completed' ? '완료' : st==='modified' ? '수정' : '대기';
   // 이전 계약내역 (렌탈일 최근순). 누르면 문의 관리에서 해당 접수번호로 바로 검색합니다.
   const historyBlock = (u) => {
@@ -633,7 +646,12 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
     { id:'dash',  label:'대시보드' },
     { id:'gear',  label:`장비 관리 · ${equipment.length}` },
     { id:'category', label:`카테고리 · ${(categories||[]).length}` },
-    { id:'order', label:`문의 관리 · ${orders.length}${orders.filter(o=>(o.status||'pending')==='pending').length ? ` (대기 ${orders.filter(o=>(o.status||'pending')==='pending').length})` : ''}` },
+    { id:'order', label:(() => {
+      const pend = orders.filter(o => !o.deleted && (o.status||'pending')==='pending');
+      const fresh = pend.filter(isNewOrder).length;
+      const extra = [pend.length && `대기 ${pend.length}`, fresh && `신규 ${fresh}`].filter(Boolean).join(' · ');
+      return `문의 관리 · ${orders.length}${extra ? ` (${extra})` : ''}`;
+    })() },
     { id:'user',  label:`회원 관리 · ${users.length}${blackCount ? ` (블랙 ${blackCount})` : ''}` },
     { id:'set',   label:`세트 상품 · ${dSets.length}` },
     { id:'best',  label:`베스트 · ${dBestIds.length}` },
@@ -1084,6 +1102,10 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                                 </span>
                               );
                             })()}
+                            {isNewOrder(o) && (
+                              <span title="같은 성함·연락처로 완료된 문의가 없는 첫 고객"
+                                className="text-[11px] font-bold px-2 py-0.5 bg-[#2563EB] text-white">신규</span>
+                            )}
                             <span className={`text-[11px] font-mono px-2 py-0.5 ${stBadge(st)}`}>{stLabel(st)}</span>
                             <span className="text-[11px] font-mono px-2 py-0.5 border border-line text-muted">{o.type==='extra' ? '추가장비' : '대여'}</span>
                             {o.issue && (
@@ -1770,7 +1792,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
       {tab==='set' && (
         <div>
           <div className="flex justify-between items-center mb-5">
-            <p className="text-[14px] text-muted">장비 페이지의 세트 상품을 추가·편집합니다. 가격/정가로 할인율이 표시됩니다.</p>
+            <p className="text-[14px] text-muted">장비 페이지의 세트 상품을 추가·편집합니다. 가격/정가로 할인율이 표시됩니다. 왼쪽 손잡이를 끌거나 화살표로 순서를 바꾸면 홈페이지에도 그 순서로 나옵니다.</p>
             <button onClick={() => setDSets(prev => [...prev, { id:'set_'+Date.now().toString().slice(-6), name:'새 세트', price:0, listPrice:0, items:'', note:'' }])}
               className="text-[13px] bg-ink text-bg px-4 py-2 hover-lift inline-flex items-center gap-2"><Ico.plus className="w-3.5 h-3.5"/> 세트 추가</button>
           </div>
@@ -1788,10 +1810,26 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
               const autoList = partsListPrice(parts);
               const stale = parts.length > 0 && (autoList !== (parseInt(s.listPrice) || 0) || partsSummary(parts) !== s.items);
               return (
-                <div key={s.id} className="border border-line p-4">
+                <div key={s.id}
+                  onDragOver={(ev) => { if (setDrag?.type !== 'set') return; ev.preventDefault(); if (setOver !== s.id) setSetOver(s.id); }}
+                  onDrop={(ev) => { if (setDrag?.type !== 'set') return; ev.preventDefault(); setDSets(prev => moveIdx(prev, setDrag.i, i)); setSetDrag(null); setSetOver(null); }}
+                  className={`border p-4 ${setDrag?.type === 'set' && setDrag.i === i ? 'opacity-40' : ''}
+                    ${setOver === s.id && setDrag?.type === 'set' && setDrag.i !== i ? 'border-ink outline outline-2 outline-ink -outline-offset-2' : 'border-line'}`}>
                   <div className="flex items-start justify-between gap-3 mb-3">
+                    {/* 세트 순서: PC는 손잡이 끌기, 휴대폰은 화살표 */}
+                    <div className="flex items-center gap-0.5 shrink-0 pt-1.5">
+                      <span draggable title="끌어서 세트 순서 바꾸기"
+                        onDragStart={(ev) => { setSetDrag({ type: 'set', i }); ev.dataTransfer.effectAllowed = 'move'; try { ev.dataTransfer.setData('text/plain', s.id); } catch (x) {} }}
+                        onDragEnd={() => { setSetDrag(null); setSetOver(null); }}
+                        className="hidden md:flex text-muted cursor-grab active:cursor-grabbing p-0.5"><svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>
+                      <button onClick={() => setDSets(prev => moveIdx(prev, i, i - 1))} disabled={i === 0} aria-label="세트 위로"
+                        className="text-muted hover:text-ink disabled:opacity-20 disabled:cursor-not-allowed p-0.5"><svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 15l6-6 6 6"/></svg></button>
+                      <button onClick={() => setDSets(prev => moveIdx(prev, i, i + 1))} disabled={i === dSets.length - 1} aria-label="세트 아래로"
+                        className="text-muted hover:text-ink disabled:opacity-20 disabled:cursor-not-allowed p-0.5"><svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 9l6 6 6-6"/></svg></button>
+                      <span className="font-mono text-[11px] text-muted w-5 text-center">{i + 1}</span>
+                    </div>
                     <input value={s.name} onChange={e => upd({ name:e.target.value })} placeholder="세트 이름"
-                      className="font-display text-lg border-b border-line focus:border-ink outline-none px-1 py-1 bg-transparent flex-1"/>
+                      className="font-display text-lg border-b border-line focus:border-ink outline-none px-1 py-1 bg-transparent flex-1 min-w-0"/>
                     <button onClick={() => setDSets(prev => prev.filter((_,idx)=>idx!==i))} className="text-muted hover:text-ink p-1 shrink-0"><Ico.trash className="w-4 h-4"/></button>
                   </div>
                   <div className="grid grid-cols-2 gap-3 mb-3">
@@ -1817,15 +1855,34 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                     </div>
                   </div>
                   <div className="mb-3">
-                    <label className="text-[12px] text-muted block mb-1">구성품 <span className="text-muted">— 장비를 검색해서 눌러 담으세요 (장바구니처럼)</span></label>
+                    <label className="text-[12px] text-muted block mb-1">구성품 <span className="text-muted">— 장비를 검색해서 눌러 담으세요 (장바구니처럼) · 손잡이를 끌거나 화살표로 순서 변경</span></label>
                     {parts.length > 0 && (
                       <div className="border border-line divide-y divide-line mb-2">
-                        {parts.map(p => {
+                        {parts.map((p, pi) => {
                           const g = gearById(p.id);
+                          const okDrag = setDrag?.type === 'part' && setDrag.sid === s.id;
+                          const overKey = s.id + ':' + pi;
+                          const catLabel = g ? CATEGORIES.find(c => c.id === g.cat)?.label : '';
                           return (
-                            <div key={p.id} className="flex items-center gap-2 px-2 py-1.5 text-[13px]">
+                            <div key={p.id}
+                              onDragOver={(ev) => { if (!okDrag) return; ev.preventDefault(); if (setOver !== overKey) setSetOver(overKey); }}
+                              onDrop={(ev) => { if (!okDrag) return; ev.preventDefault(); setParts(moveIdx(parts, setDrag.i, pi)); setSetDrag(null); setSetOver(null); }}
+                              className={`flex items-center gap-2 px-2 py-1.5 text-[13px]
+                                ${okDrag && setDrag.i === pi ? 'opacity-40' : ''}
+                                ${okDrag && setOver === overKey && setDrag.i !== pi ? 'bg-[#F0F0F0] outline outline-2 outline-ink -outline-offset-2' : ''}`}>
+                              <span className="flex items-center shrink-0">
+                                <span draggable title="끌어서 구성품 순서 바꾸기"
+                                  onDragStart={(ev) => { setSetDrag({ type: 'part', sid: s.id, i: pi }); ev.dataTransfer.effectAllowed = 'move'; try { ev.dataTransfer.setData('text/plain', p.id); } catch (x) {} }}
+                                  onDragEnd={() => { setSetDrag(null); setSetOver(null); }}
+                                  className="hidden md:flex text-muted cursor-grab active:cursor-grabbing"><svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>
+                                <button onClick={() => setParts(moveIdx(parts, pi, pi - 1))} disabled={pi === 0} aria-label="구성품 위로"
+                                  className="text-muted hover:text-ink disabled:opacity-20 disabled:cursor-not-allowed"><svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 15l6-6 6 6"/></svg></button>
+                                <button onClick={() => setParts(moveIdx(parts, pi, pi + 1))} disabled={pi === parts.length - 1} aria-label="구성품 아래로"
+                                  className="text-muted hover:text-ink disabled:opacity-20 disabled:cursor-not-allowed"><svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 9l6 6 6-6"/></svg></button>
+                              </span>
                               <span className={`flex-1 min-w-0 truncate ${g ? '' : 'text-red-600'}`}>
                                 {g ? g.name : `삭제된 장비 (${p.id})`}
+                                {catLabel && <span className="text-[10px] text-muted border border-line px-1 py-px ml-1.5 align-middle">{catLabel}</span>}
                                 {g && <span className="font-mono text-[11px] text-muted ml-1.5">{won(g.price)}/일 · 보유 {g.stock}대</span>}
                               </span>
                               <label className="text-[11px] text-muted shrink-0">수량</label>
@@ -1872,10 +1929,18 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                       </button>
                     )}
                   </div>
+                  <div className="mb-3">
+                    <label className="text-[12px] text-muted block mb-1">비고 (선택) <span className="text-muted">— 홈페이지 세트 상세에서 세트 이름 바로 아래에 보입니다 · Enter로 줄 바꿈</span></label>
+                    <textarea value={s.note || ''} onChange={e => upd({ note:e.target.value })} rows={3}
+                      className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent resize-y"/>
+                  </div>
                   <div>
-                    <label className="text-[12px] text-muted block mb-1">비고 (선택)</label>
-                    <input value={s.note} onChange={e => upd({ note:e.target.value })}
-                      className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent"/>
+                    <label className="text-[12px] text-muted block mb-1">상단 표기 (선택) <span className="text-muted">— 세트 상세 맨 위 작은 # 글씨. 비워 두면 내부 코드 #{s.id.toUpperCase()} 가 그대로 보입니다</span></label>
+                    <div className="flex items-center border border-line focus-within:border-ink">
+                      <span className="pl-2 text-[13px] font-mono text-muted">#</span>
+                      <input value={s.tag || ''} onChange={e => upd({ tag: e.target.value.replace(/^#+/, '') })} placeholder={s.id.toUpperCase()}
+                        className="flex-1 min-w-0 outline-none px-1 py-2 text-[13px] font-mono bg-transparent"/>
+                    </div>
                   </div>
                 </div>
               );

@@ -70,7 +70,12 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line">
           {shownSets.map(s => (
-            <button key={s.id} onClick={() => onItemClick({ id:s.id, cat:'set', name:s.name, sub:s.items, price:s.price, listPrice:s.listPrice, stock:1, bookable:true, isSet:true, note:s.note })}
+            <button key={s.id} onClick={() => onItemClick({ id:s.id, cat:'set', name:s.name, sub:s.items, price:s.price, listPrice:s.listPrice, stock:1, bookable:true, isSet:true, note:s.note, tag:s.tag,
+              // 구성 장비 목록 (관리자에서 정한 순서 그대로 · 장비 카테고리 함께 표시)
+              partList: (Array.isArray(s.parts) ? s.parts : []).map(p => {
+                const g = EQUIPMENT.find(e => e.id === p.id);
+                return g ? { name: g.name, qty: parseInt(p.qty) || 1, cat: CATEGORIES.find(c => c.id === g.cat)?.label || '' } : null;
+              }).filter(Boolean) })}
               className="group bg-bg p-5 text-left hover-lift invert-hover flex flex-col">
               <div className="font-display font-bold text-xl leading-none mb-2">{s.name}</div>
               <div className="text-[12px] text-muted leading-relaxed flex-1 line-clamp-3">{s.items}</div>

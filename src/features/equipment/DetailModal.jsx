@@ -70,9 +70,13 @@ export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rent
           </div>
         </div>
         <div className="px-6 md:px-10 py-8 md:py-12">
-          <div className="font-mono text-[12px] text-muted">#{item.id.toUpperCase()}</div>
+          {/* 상단 # 표기: 세트는 관리자가 정한 '상단 표기', 없으면 내부 코드 */}
+          <div className="font-mono text-[12px] text-muted">#{item.isSet && item.tag ? String(item.tag).replace(/^#+/, '') : item.id.toUpperCase()}</div>
           <h2 className="font-display font-bold text-3xl md:text-4xl leading-none mt-2">{item.name}</h2>
-          <div className="mt-2 italic text-muted">{item.sub}</div>
+          {/* 세트는 이름 아래에 '비고'(줄 바꿈 유지), 일반 장비는 기존 설명 */}
+          {item.isSet
+            ? (item.note ? <div className="mt-2 italic text-muted whitespace-pre-line">{item.note}</div> : null)
+            : <div className="mt-2 italic text-muted">{item.sub}</div>}
 
           <div className="aspect-[16/9] my-10 border border-line flex items-center justify-center bg-[#F7F7F7] overflow-hidden">
             {item.imageUrl
@@ -84,7 +88,15 @@ export function DetailModal({ item, onClose, onAdd, wishlist, onToggleWish, rent
             <div>
               <div className="font-mono text-[12px] uppercase tracking-wider text-muted mb-3">— 구성품</div>
               <ul className="space-y-2 text-[14px]">
-                {(item.specs || (item.sub ? item.sub.split(',').map(s=>s.trim()).filter(Boolean) : [])).map((s,i) => (
+                {item.isSet && item.partList?.length ? item.partList.map((p, i) => (
+                  <li key={i} className="flex gap-3 border-b border-line pb-2">
+                    <span className="font-mono text-[12px] text-muted">{String(i+1).padStart(2, '0')}</span>
+                    <span className="flex-1 min-w-0">
+                      {p.name}{p.qty > 1 && <span className="font-mono text-muted"> ×{p.qty}</span>}
+                      {p.cat && <span className="ml-1.5 text-[11px] text-muted">{p.cat}</span>}
+                    </span>
+                  </li>
+                )) : (item.specs || (item.sub ? item.sub.split(',').map(s=>s.trim()).filter(Boolean) : [])).map((s,i) => (
                   <li key={i} className="flex gap-3 border-b border-line pb-2">
                     <span className="font-mono text-[12px] text-muted">0{i+1}</span>
                     <span>{s}</span>
