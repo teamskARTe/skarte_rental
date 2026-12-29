@@ -1930,7 +1930,7 @@ export function AdminPage({ equipment, setEquipment, orders, setOrders, updateOr
                     )}
                   </div>
                   <div className="mb-3">
-                    <label className="text-[12px] text-muted block mb-1">비고 (선택) <span className="text-muted">— 홈페이지 세트 상세에서 세트 이름 바로 아래에 보입니다 · Enter로 줄 바꿈</span></label>
+                    <label className="text-[12px] text-muted block mb-1">비고 (선택) <span className="text-muted">— 홈페이지 세트 카드와 세트 상세에서 세트 이름 바로 아래에 보입니다 · Enter로 줄 바꿈</span></label>
                     <textarea value={s.note || ''} onChange={e => upd({ note:e.target.value })} rows={3}
                       className="w-full border border-line focus:border-ink outline-none px-2 py-2 text-[13px] bg-transparent resize-y"/>
                   </div>

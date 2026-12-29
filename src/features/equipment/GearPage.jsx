@@ -78,7 +78,8 @@ export function GearPage({ category, setCategory, onItemClick, wishlist, onToggl
               }).filter(Boolean) })}
               className="group bg-bg p-5 text-left hover-lift invert-hover flex flex-col">
               <div className="font-display font-bold text-xl leading-none mb-2">{s.name}</div>
-              <div className="text-[12px] text-muted leading-relaxed flex-1 line-clamp-3">{s.items}</div>
+              {/* 세트 이름 아래: 비고 (관리자가 쓴 줄 바꿈 그대로, 비어 있으면 표시 안 함) */}
+              <div className="text-[12px] text-muted leading-relaxed flex-1 line-clamp-3 whitespace-pre-line">{s.note || ''}</div>
               <div className="mt-4 flex items-baseline gap-2">
                 <span className="font-mono text-[16px] font-bold">{won(s.price)}</span>
                 <span className="font-mono text-[12px] text-muted line-through">{won(s.listPrice)}</span>
